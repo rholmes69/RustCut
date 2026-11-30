@@ -105,6 +105,7 @@ Templates are in `$K/cards/intro` (5.8 s, transparent, logo + "presents", then a
    - the accent colour from the video's palette (YAOOM warm gold, MidNight `#FF5FD2` neon pink);
    - the flare's `data-variable-values`: `tint`, `hue`, `hueSpread`. **Keep the intro flare light** (`emitters` ≈ 22, `intensity` ≈ 4): the first MidNight snapshot at 46/7 buried the shot;
    - the outro's background gradient (MidNight: `#141a3c` → `#04050c`).
+   - **City remix tag:** if the title contains "LA Remix" or "NY Remix", put the tag on its own line (`title2`) styled exactly like the artist name: the same font, weight, size, letter spacing, colour and shadow, in capitals. Add an inline style to the `title2` div, copying the declarations from that file's artist rule (`#intro-artist` in the intro's `title.html`, `#end-artist` in the outro's `endcard.html`; turn the double quotes in `font-family` into single quotes), then append `line-height: 1.3; text-transform: uppercase; margin-top: 10px;`. Example for the intro: `style="font-family: 'Montserrat', sans-serif; font-weight: 700; font-size: 30px; letter-spacing: 0.62em; padding-left: 0.62em; color: var(--accent); text-shadow: <the artist's>; line-height: 1.3; text-transform: uppercase; margin-top: 10px;"` on `#intro-line2`. Use an inline style, not a script: a composition script can't read the line's text (tested on Last Night and Post LA Remix).
 3. Check and look:
    ```bash
    cd "$D/hyperframes/intro" && npx hyperframes check --json && npx hyperframes snapshot --at 1.2,2.6,4.0,5.0 --no-end -o snaps
