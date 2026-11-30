@@ -55,6 +55,9 @@ enum ClipMenu {
     Reverse,
     Ramp(crate::media::retime::Ramp),
     EditGraphic,
+    ExportAudio,
+    ExportFrame(crate::clip_export::FrameMode),
+    ExportBoth,
 }
 
 fn track_height(kind: TrackKind) -> f32 {
@@ -482,6 +485,7 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
     let playhead = app.playhead;
     let color_ref = app.color.reference;
     let retime_busy = app.retime.busy();
+    let clip_export_busy = app.clip_export.busy();
     let mut start_drag: Option<(Id, DragMode, f32)> = None;
     let mut hover_cursor: Option<CursorIcon> = None;
     {
@@ -576,6 +580,48 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
                                     }
                                 }
                             });
+                        });
+                    }
+                    if media.is_some() {
+                        let busy = clip_export_busy;
+                        ui.menu_button("📤  Export from clip", |ui| {
+                            ui.set_min_width(260.0);
+                            ui.label(crate::ui::widgets::dim("For other tools (e.g. a singing avatar). Bring the result back with Replace clip.").small());
+                            if ui
+                                .add_enabled(!busy, Button::new("🎵  Audio under this clip…"))
+                                .on_hover_text("The timeline mix over this clip's span: the song exactly as it plays here")
+                                .clicked()
+                            {
+                                pick(ClipMenu::ExportAudio);
+                                ui.close_menu();
+                            }
+                            if visual {
+                                let at = if clip.is_active(playhead) { "at the playhead" } else { "first frame" };
+                                if ui
+                                    .add_enabled(!busy, Button::new(format!("📷  Frame, clean ({at})…")))
+                                    .on_hover_text("Straight from the source file at full size: no titles, lyrics, grades or effects")
+                                    .clicked()
+                                {
+                                    pick(ClipMenu::ExportFrame(crate::clip_export::FrameMode::Clean));
+                                    ui.close_menu();
+                                }
+                                if ui
+                                    .add_enabled(!busy, Button::new(format!("🖼  Frame as shown ({at})…")))
+                                    .on_hover_text("The finished frame with every track and title, at 1080p")
+                                    .clicked()
+                                {
+                                    pick(ClipMenu::ExportFrame(crate::clip_export::FrameMode::Shown));
+                                    ui.close_menu();
+                                }
+                                if ui
+                                    .add_enabled(!busy, Button::new("📦  Audio + clean frame to a folder…"))
+                                    .on_hover_text("An MP3 of the audio under the clip and a PNG still, side by side")
+                                    .clicked()
+                                {
+                                    pick(ClipMenu::ExportBoth);
+                                    ui.close_menu();
+                                }
+                            }
                         });
                     }
                     if visual {
@@ -798,6 +844,9 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
             ClipMenu::Reshoot => crate::ui::reshoot::open(app, id),
             ClipMenu::Replace => crate::ui::replace::open(app, id),
             ClipMenu::EditGraphic => crate::ui::motion_graphics::open_edit(app, id),
+            ClipMenu::ExportAudio => crate::ui::clip_export::export_audio(app, &ctx, id),
+            ClipMenu::ExportFrame(mode) => crate::ui::clip_export::export_frame(app, &ctx, id, mode),
+            ClipMenu::ExportBoth => crate::ui::clip_export::export_both(app, &ctx, id),
             ClipMenu::Plate => crate::ui::image_gen::start(app, &ctx, crate::ai::image_gen::Job::Plate { clip: id }),
         }
     }

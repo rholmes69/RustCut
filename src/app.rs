@@ -70,6 +70,7 @@ pub struct EditorApp {
     pub copilot: ui::copilot::CopilotUi,
     pub color: ui::color::ColorUi,
     pub retime: ui::retime::RetimeUi,
+    pub clip_export: ui::clip_export::ClipExportUi,
     pub export_queue: ui::export_queue::ExportQueue,
     pub review: ui::review::ReviewUi,
     /// "Go to time": the text being typed in the transport bar's timecode (Ctrl+G).
@@ -136,6 +137,7 @@ impl EditorApp {
             copilot: Default::default(),
             color: Default::default(),
             retime: Default::default(),
+            clip_export: Default::default(),
             export_queue: Default::default(),
             review: Default::default(),
             goto: None,
@@ -962,6 +964,7 @@ impl eframe::App for EditorApp {
         ui::copilot::poll(ctx, self);
         ui::color::poll(self);
         ui::retime::poll(self);
+        ui::clip_export::poll(self);
         ui::export_queue::poll(ctx, self);
         ui::review::poll(self);
         ui::motion_graphics::poll(self);

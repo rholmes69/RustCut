@@ -1,0 +1,391 @@
+//! Export what sits under one clip, to take a shot into another tool (e.g. a
+//! singing-avatar service) and bring the result back with "Replace clip":
+//! - the timeline's audio mix over the clip's span (the song exactly as it plays there);
+//! - a still of the clip: either clean (straight from its source file, full size, no
+//!   titles or effects) or as shown (the finished frame with every track and title).
+
+use crate::export;
+use crate::media::ffmpeg;
+use crate::model::{Clip, Id, MediaKind, Project, MIN_CLIP_LEN};
+use anyhow::{anyhow, bail, Context, Result};
+use std::path::Path;
+use std::process::Stdio;
+
+/// How the still is taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameMode {
+    /// The clip's own source frame at full resolution, no titles, grades or effects.
+    Clean,
+    /// The finished frame at that time, exactly as it exports.
+    Shown,
+}
+
+/// The time to take a still from: the playhead when it is over the clip, else the clip's first frame.
+pub fn frame_time(clip: &Clip, playhead: f64) -> f64 {
+    if clip.is_active(playhead) {
+        playhead
+    } else {
+        clip.start
+    }
+}
+
+/// The project cut down to `[lo, hi)` and moved to start at zero. Clips are split, not
+/// re-timed, so volumes, fades and keyframes inside the window stay exact.
+pub fn crop(project: &Project, lo: f64, hi: f64) -> Project {
+    let mut p = project.clone();
+    let ids: Vec<Id> = p
+        .tracks
+        .iter()
+        .flat_map(|t| t.clips.iter().map(|c| c.id))
+        .collect();
+    for id in ids {
+        let Some(c) = p.clip(id).cloned() else {
+            continue;
+        };
+        if c.end() <= lo + 1e-6 || c.start >= hi - 1e-6 {
+            p.remove_clip(id);
+            continue;
+        }
+        let mut keep = id;
+        if c.start < lo {
+            if let Some(right) = p.split_clip(id, lo) {
+                p.remove_clip(id);
+                keep = right;
+            }
+        }
+        if p.clip(keep).is_some_and(|c| c.end() > hi) {
+            if let Some(right) = p.split_clip(keep, hi) {
+                p.remove_clip(right);
+            }
+        }
+    }
+    for c in p.tracks.iter_mut().flat_map(|t| t.clips.iter_mut()) {
+        c.start -= lo;
+        // A split refused right at an edge (within MIN_CLIP_LEN): trim the overhang by hand.
+        if c.start < 0.0 {
+            let d = -c.start;
+            c.source_in += d * c.speed;
+            c.duration -= d;
+            c.start = 0.0;
+        }
+        let len = hi - lo;
+        if c.end() > len {
+            c.duration = (len - c.start).max(MIN_CLIP_LEN);
+        }
+        if c.start < 1e-6 {
+            c.transition_in = None;
+        }
+    }
+    p
+}
+
+fn audio_codec(out: &Path) -> &'static [&'static str] {
+    match out
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("wav") => &["-c:a", "pcm_s16le", "-ar", "48000"],
+        Some("m4a" | "aac") => &["-c:a", "aac", "-b:a", "256k", "-ar", "48000"],
+        _ => &["-c:a", "libmp3lame", "-b:a", "320k", "-ar", "44100"],
+    }
+}
+
+/// Writes the timeline's audio mix over the clip's span (`.mp3`, `.wav` or `.m4a`).
+/// Returns the length in seconds.
+pub fn export_audio(project: &Project, clip_id: Id, out: &Path) -> Result<f64> {
+    let c = project
+        .clip(clip_id)
+        .ok_or_else(|| anyhow!("that clip no longer exists"))?;
+    let (lo, hi) = (c.start, c.end());
+    let len = hi - lo;
+    let mut snap = crop(project, lo, hi);
+    // A measured master gain is a fixed gain + limiter, so the clip's audio matches the
+    // full export. The single-pass `loudnorm` fallback is dynamic: on a few seconds it
+    // lands at a different level than on the whole song, and it ends the file ~0.07 s
+    // early. Export the mix at its own level instead.
+    if snap.audio.master_gain_db.is_none() {
+        snap.audio.loudness = None;
+    }
+    let audible = snap.tracks.iter().flat_map(|t| &t.clips).any(|c| {
+        c.volume > 0.001
+            && c.media_id()
+                .and_then(|m| snap.media(m))
+                .is_some_and(|m| m.has_sound())
+    });
+    if !audible {
+        bail!("there is no audio under this clip (every clip there is silent or muted)");
+    }
+    let work = ffmpeg::work_dir("clip-audio")?;
+    let result = (|| -> Result<f64> {
+        let g = export::build_graph(&snap, 360, snap.fps, &work, Some(len), false, true)?;
+        let label = g.audio_label.context("no audio under this clip")?;
+        let o = ffmpeg::command(&ffmpeg::ffmpeg_bin())
+            .args(["-hide_banner", "-loglevel", "error", "-y"])
+            .args(&g.inputs)
+            .args(export::filter_complex_args(g.filter, &work)?)
+            .args([
+                "-map",
+                &format!("[{label}]"),
+                "-t",
+                &format!("{len:.4}"),
+                "-ac",
+                "2",
+            ])
+            .args(audio_codec(out))
+            .arg(out)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .context("could not start ffmpeg")?;
+        if !o.status.success() || !out.is_file() {
+            bail!(
+                "FFmpeg could not write the audio: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            );
+        }
+        Ok(len)
+    })();
+    let _ = std::fs::remove_dir_all(&work);
+    result
+}
+
+/// Writes a still of the clip at timeline time `t` (`.png` or `.jpg`).
+pub fn export_frame(
+    project: &Project,
+    clip_id: Id,
+    t: f64,
+    mode: FrameMode,
+    out: &Path,
+) -> Result<()> {
+    let c = project
+        .clip(clip_id)
+        .ok_or_else(|| anyhow!("that clip no longer exists"))?;
+    let t = t.clamp(c.start, (c.end() - 0.001).max(c.start));
+    match mode {
+        FrameMode::Shown => {
+            let png = export::render_frame_png(project, t, 1080)?;
+            if out
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+            {
+                std::fs::write(out, png)?;
+            } else {
+                // Re-encode the PNG to the extension's format.
+                let tmp = ffmpeg::work_dir("clip-frame")?.join("frame.png");
+                std::fs::write(&tmp, png)?;
+                let r = still(&tmp, None, out);
+                let _ = std::fs::remove_dir_all(tmp.parent().unwrap_or(&tmp));
+                r?;
+            }
+        }
+        FrameMode::Clean => {
+            let m = c
+                .media_id()
+                .and_then(|m| project.media(m))
+                .ok_or_else(|| anyhow!("pick a video or image clip"))?;
+            match m.kind {
+                MediaKind::Video => still(&m.path, Some(c.source_time(t)), out)?,
+                MediaKind::Image => still(&m.path, None, out)?,
+                _ => bail!("pick a video or image clip"),
+            }
+        }
+    }
+    if !out.is_file() {
+        bail!("the still was not written");
+    }
+    Ok(())
+}
+
+fn still(src: &Path, at: Option<f64>, out: &Path) -> Result<()> {
+    let mut cmd = ffmpeg::command(&ffmpeg::ffmpeg_bin());
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);
+    if let Some(at) = at {
+        cmd.args(["-ss", &format!("{:.4}", at.max(0.0))]);
+    }
+    cmd.arg("-i")
+        .arg(src)
+        .args(["-frames:v", "1", "-update", "1"]);
+    if out
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"))
+    {
+        cmd.args(["-q:v", "2"]);
+    }
+    let o = cmd
+        .arg(out)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .context("could not start ffmpeg")?;
+    if !o.status.success() {
+        bail!(
+            "FFmpeg could not take the still: {}",
+            String::from_utf8_lossy(&o.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
+/// A file-name stem like "Post LA Remix 1m02.5-1m08.0" for the clip's exports.
+pub fn file_stem(project_name: &str, clip: &Clip) -> String {
+    let ts = |t: f64| format!("{}m{:04.1}", (t / 60.0).floor() as u32, t % 60.0);
+    let name = if project_name.trim().is_empty() {
+        "clip"
+    } else {
+        project_name.trim()
+    };
+    format!("{name} {}-{}", ts(clip.start), ts(clip.end()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::MediaItem;
+    use std::path::PathBuf;
+
+    fn media(p: &mut Project, path: PathBuf, kind: MediaKind, dur: f64, audio: bool) -> Id {
+        p.add_media(MediaItem {
+            id: 0,
+            name: "x".into(),
+            path,
+            kind,
+            duration: dur,
+            width: 320,
+            height: 180,
+            fps: 24.0,
+            has_audio: audio,
+        })
+    }
+
+    /// A video clip at 2–5 s over a song clip at 0–10 s.
+    fn project() -> (Project, Id, Id) {
+        let mut p = Project::default();
+        let v = media(&mut p, "v.mp4".into(), MediaKind::Video, 20.0, false);
+        let a = media(&mut p, "song.mp3".into(), MediaKind::Audio, 60.0, true);
+        let mut vc = p.new_media_clip(v, 2.0).unwrap();
+        vc.duration = 3.0;
+        vc.source_in = 1.0;
+        let vid = vc.id;
+        p.place_clip(vc, None);
+        let mut ac = p.new_media_clip(a, 0.0).unwrap();
+        ac.duration = 10.0;
+        ac.source_in = 30.0;
+        let aid = ac.id;
+        p.place_clip(ac, None);
+        (p, vid, aid)
+    }
+
+    #[test]
+    fn crop_keeps_the_span_and_moves_it_to_zero() {
+        let (p, vid, _) = project();
+        let c = crop(&p, 2.0, 5.0);
+        let clips: Vec<&Clip> = c.tracks.iter().flat_map(|t| &t.clips).collect();
+        assert_eq!(clips.len(), 2);
+        let song = clips
+            .iter()
+            .find(|c| c.media_id() != p.clip(vid).unwrap().media_id())
+            .unwrap();
+        assert!((song.start).abs() < 1e-9);
+        assert!((song.duration - 3.0).abs() < 1e-9);
+        // The song is read from 30 + 2 = 32 s of its file.
+        assert!((song.source_in - 32.0).abs() < 1e-9);
+        let shot = clips
+            .iter()
+            .find(|c| c.media_id() == p.clip(vid).unwrap().media_id())
+            .unwrap();
+        assert!(
+            (shot.start).abs() < 1e-9
+                && (shot.duration - 3.0).abs() < 1e-9
+                && (shot.source_in - 1.0).abs() < 1e-9
+        );
+    }
+
+    #[test]
+    fn frame_time_uses_the_playhead_only_over_the_clip() {
+        let (p, vid, _) = project();
+        let c = p.clip(vid).unwrap();
+        assert_eq!(frame_time(c, 3.5), 3.5);
+        assert_eq!(frame_time(c, 8.0), 2.0);
+    }
+
+    #[test]
+    fn stem_names_the_span() {
+        let (p, vid, _) = project();
+        assert_eq!(
+            file_stem("Post", p.clip(vid).unwrap()),
+            "Post 0m02.0-0m05.0"
+        );
+    }
+
+    /// Real FFmpeg: a 440 Hz song and a coloured video; the audio comes out the clip's
+    /// length and the clean still the source's full size.
+    #[test]
+    fn exports_audio_and_stills() {
+        if !ffmpeg::is_available() {
+            return;
+        }
+        let dir =
+            std::env::temp_dir().join(format!("rustcut-test-clipexport-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gen = |args: &[&str], out: &Path| {
+            assert!(ffmpeg::command(&ffmpeg::ffmpeg_bin())
+                .args(["-hide_banner", "-loglevel", "error", "-y"])
+                .args(args)
+                .arg(out)
+                .status()
+                .unwrap()
+                .success());
+        };
+        let (vpath, apath) = (dir.join("v.mp4"), dir.join("song.wav"));
+        gen(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=red:s=640x360:r=24:d=20",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+            ],
+            &vpath,
+        );
+        gen(
+            &["-f", "lavfi", "-i", "sine=frequency=440:duration=60"],
+            &apath,
+        );
+        let (mut p, vid, aid) = project();
+        let vm = p.clip(vid).unwrap().media_id().unwrap();
+        let am = p.clip(aid).unwrap().media_id().unwrap();
+        for (m, path, w, h) in [(vm, vpath, 640, 360), (am, apath, 0, 0)] {
+            let item = p.media.iter_mut().find(|x| x.id == m).unwrap();
+            item.path = path;
+            item.width = w;
+            item.height = h;
+        }
+        // Single-pass loudness on (as in Post LA Remix): the file must still be full length.
+        p.audio.loudness = Some(-14.0);
+        let audio = dir.join("a.wav");
+        let len = export_audio(&p, vid, &audio).unwrap();
+        assert!((len - 3.0).abs() < 1e-9);
+        let info = ffmpeg::probe(&audio).unwrap();
+        assert!(
+            (info.duration - 3.0).abs() < 0.05,
+            "audio is {} s",
+            info.duration
+        );
+        let clean = dir.join("clean.png");
+        export_frame(&p, vid, 3.0, FrameMode::Clean, &clean).unwrap();
+        let ci = ffmpeg::probe(&clean).unwrap();
+        assert_eq!((ci.width, ci.height), (640, 360));
+        let shown = dir.join("shown.jpg");
+        export_frame(&p, vid, 3.0, FrameMode::Shown, &shown).unwrap();
+        assert!(shown.is_file());
+        // The song clip itself muted: nothing to export.
+        p.clip_mut(aid).unwrap().volume = 0.0;
+        assert!(export_audio(&p, vid, &dir.join("none.mp3")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
