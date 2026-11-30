@@ -87,3 +87,5 @@ python -I $T check "$P"
 Every transition's start and end, and every overlay fade edge, in ms from a beat. **Under ~40 ms reads as on the beat.** It also flags gaps that stop a transition from applying. A transition into an end card after the song ends will show a large end offset; that's expected.
 
 Report: what was applied (grouped by kind), the check numbers, any cut you snapped and how, the backup name, and that the to-do list was restored. Offer the next polish (beat effects on the hook, the ending fix).
+
+**Deliver:** after a final re-export, offer the user a Google Drive backup (video and project zip), a YouTube upload with the details filled in from the project, and a release plan on Google Calendar: see `/music-video` step 13. Ask before each; they act on the user's real accounts.

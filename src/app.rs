@@ -77,8 +77,14 @@ pub struct EditorApp {
     pub rough_cut: ui::rough_cut::RoughCutUi,
     pub scene_todos: ui::scene_todos::SceneTodosUi,
     pub motion_graphics: ui::motion_graphics::MotionGraphicsUi,
+    pub gdrive: ui::gdrive::DriveUi,
+    pub google: ui::google::GoogleConnect,
+    pub youtube: ui::youtube::YouTubeUi,
+    pub calendar: ui::calendar::CalendarUi,
+    /// The last video exported in this session, offered for uploading.
+    pub last_export: Option<PathBuf>,
     pub lipsync_studio: ui::lipsync_studio::LipSyncStudioUi,
-    pub gdrive: ui::gdrive::GDriveUi,
+    pub drive_link: ui::drive_link::DriveLinkUi,
     pub brand_kit: ui::brand_kit::BrandKitUi,
     pub toast: Option<Toast>,
     pub ffmpeg_ok: bool,
@@ -137,8 +143,13 @@ impl EditorApp {
             rough_cut: Default::default(),
             scene_todos: Default::default(),
             motion_graphics: Default::default(),
-            lipsync_studio: Default::default(),
             gdrive: Default::default(),
+            google: Default::default(),
+            youtube: Default::default(),
+            calendar: Default::default(),
+            last_export: None,
+            lipsync_studio: Default::default(),
+            drive_link: Default::default(),
             brand_kit: Default::default(),
             toast: None,
             ffmpeg_ok: ffmpeg::is_available(),
@@ -956,8 +967,12 @@ impl eframe::App for EditorApp {
         ui::export_queue::poll(ctx, self);
         ui::review::poll(self);
         ui::motion_graphics::poll(self);
+        ui::google::poll(self);
+        ui::gdrive::poll(ctx, self);
+        ui::youtube::poll(self);
+        ui::calendar::poll(self);
         ui::lipsync_studio::poll(self, ctx);
-        ui::gdrive::poll(self);
+        ui::drive_link::poll(self);
         ui::color::poll_scopes(ctx, self);
         self.handle_shortcuts(ctx);
         self.advance_playback(ctx);
@@ -988,8 +1003,11 @@ impl eframe::App for EditorApp {
         ui::rough_cut::window(ctx, self);
         ui::scene_todos::window(ctx, self);
         ui::motion_graphics::window(ctx, self);
-        ui::lipsync_studio::window(ctx, self);
         ui::gdrive::window(ctx, self);
+        ui::youtube::window(ctx, self);
+        ui::calendar::window(ctx, self);
+        ui::lipsync_studio::window(ctx, self);
+        ui::drive_link::window(ctx, self);
 
         self.handle_dropped_files(ctx);
         self.draw_drag_ghost(ctx);

@@ -82,7 +82,28 @@ pub fn show(ctx: &Context, app: &mut EditorApp) {
                         ui.close_menu();
                     }
                     if ui.button("☁ Download project from Google Drive…").on_hover_text("Paste a Drive share link to a project .zip").clicked() {
-                        app.gdrive.open = true;
+                        app.drive_link.open = true;
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("☁ Upload project zip to Google Drive").on_hover_text("The project and all its media, zipped on the way up (no local copy needed)").clicked() {
+                        crate::ui::gdrive::upload(app, crate::ui::gdrive::Upload::Project);
+                        ui.close_menu();
+                    }
+                    if ui.button("☁ Upload a video to Google Drive…").clicked() {
+                        crate::ui::gdrive::pick_and_upload(app);
+                        ui.close_menu();
+                    }
+                    if ui.button("▶ Upload to YouTube…").on_hover_text("Upload a video with title, description, tags, audience, visibility or a scheduled premiere, and thumbnail").clicked() {
+                        crate::ui::youtube::open_for(app, None);
+                        ui.close_menu();
+                    }
+                    if ui.button("📅 Schedule content…").on_hover_text("Put release days, premieres and posting slots on your Google Calendar with reminders").clicked() {
+                        crate::ui::calendar::open(app);
+                        ui.close_menu();
+                    }
+                    if ui.button("☁ Google Drive…").on_hover_text("Connect your Google account and see uploads").clicked() {
+                        crate::ui::gdrive::open_window(app);
                         ui.close_menu();
                     }
                     ui.separator();
@@ -157,6 +178,14 @@ pub fn show(ctx: &Context, app: &mut EditorApp) {
                         ui.close_menu();
                     }
                     ui.separator();
+                    let mut sections = app.timeline.show_sections;
+                    if ui
+                        .checkbox(&mut sections, "🎵 Song sections on the timeline")
+                        .on_hover_text("The colour-coded verse / chorus / bridge band under the ruler, for music videos. Turn it off for films; RustCut remembers.")
+                        .changed()
+                    {
+                        crate::ui::timeline::set_show_sections(app, sections);
+                    }
                     ui.menu_button("⚡ Preview proxies", |ui| {
                         ui.set_min_width(260.0);
                         let (have, need) = crate::ui::retime::proxy_counts(app);
