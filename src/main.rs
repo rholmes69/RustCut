@@ -70,10 +70,10 @@ fn main() -> eframe::Result<()> {
     )
 }
 
-/// `rustcut --export <project.rcproj> <out.mp4> [short_side] [fps]`
+/// `rustcut --export <project.rcproj> <out.mp4> [short_side] [fps] [draft|standard|high]`
 fn headless_export(args: &[String]) -> i32 {
     let (Some(project), Some(out)) = (args.first(), args.get(1)) else {
-        eprintln!("usage: rustcut --export <project.rcproj> <out.mp4> [short_side=1080] [fps]");
+        eprintln!("usage: rustcut --export <project.rcproj> <out.mp4> [short_side=1080] [fps] [quality=standard]");
         return 2;
     };
     let project = match model::Project::load(project.as_ref()) {
@@ -83,12 +83,18 @@ fn headless_export(args: &[String]) -> i32 {
             return 1;
         }
     };
+    // Same quality levels as the MCP export_video tool.
+    let (crf, preset) = match args.get(4).map(|q| q.to_ascii_lowercase()).as_deref() {
+        Some("draft") => (28, "veryfast"),
+        Some("high") => (17, "slow"),
+        _ => (21, "medium"),
+    };
     let settings = export::ExportSettings {
         path: out.into(),
         short_side: args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1080),
         fps: args.get(3).and_then(|s| s.parse().ok()).unwrap_or(project.fps),
-        crf: 21,
-        preset: "medium".into(),
+        crf,
+        preset: preset.into(),
     };
     let cancel = AtomicBool::new(false);
     let mut last = -1;
