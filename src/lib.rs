@@ -8,6 +8,7 @@ pub mod calendar;
 pub mod captions;
 pub mod economics;
 pub mod export;
+pub mod drive_link;
 pub mod history;
 pub mod mcp;
 pub mod lyrics;

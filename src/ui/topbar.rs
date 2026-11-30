@@ -81,6 +81,10 @@ pub fn show(ctx: &Context, app: &mut EditorApp) {
                         app.import_zip_dialog();
                         ui.close_menu();
                     }
+                    if ui.button("☁ Download project from Google Drive…").on_hover_text("Paste a Drive share link to a project .zip").clicked() {
+                        app.drive_link.open = true;
+                        ui.close_menu();
+                    }
                     ui.separator();
                     if ui.button("☁ Upload project zip to Google Drive").on_hover_text("The project and all its media, zipped on the way up (no local copy needed)").clicked() {
                         crate::ui::gdrive::upload(app, crate::ui::gdrive::Upload::Project);
