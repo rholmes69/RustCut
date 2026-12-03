@@ -2651,8 +2651,9 @@ impl<W: Write> Server<W> {
         };
         let mut out = json!({ "clip_id": id, "start": c.start, "end": c.end() });
         if let Some(p) = &audio {
-            let len = crate::clip_export::export_audio(&self.project, id, p)?;
-            out["audio"] = json!({ "path": p, "seconds": len });
+            let min = opt_f64(a, "min_audio_seconds")?.unwrap_or(0.0).clamp(0.0, 600.0);
+            let span = crate::clip_export::export_audio(&self.project, id, min, p)?;
+            out["audio"] = json!({ "path": p, "start": span.start, "seconds": span.seconds, "lead_in": span.lead_in });
         }
         if let Some(p) = &frame {
             let t = match opt_f64(a, "frame_time")? {
@@ -2993,6 +2994,7 @@ fn tool_definitions() -> Vec<Value> {
         tool("export_clip_media", "Export clip audio and frame", "Writes the audio under a clip (the timeline mix over its span, e.g. the song as it plays there) and/or a still of it, for taking the shot into another tool such as a singing avatar. Bring the result back with import_media + replace_media.", json!({
             "clip_id": int("Clip id"),
             "audio_output": string("Absolute path for the audio: .mp3 (320k), .wav or .m4a"),
+            "min_audio_seconds": num("Make the audio at least this long (default 0 = the clip's length; HeyGen needs 10). It starts at the clip's first frame and runs on past its end; near the end of the timeline it starts earlier, and lead_in says by how much"),
             "frame_output": string("Absolute path for the still: .png or .jpg"),
             "frame_time": num("Timeline time of the still (default the clip's first frame); clamped to the clip"),
             "frame_mode": { "type": "string", "enum": ["clean", "shown"], "description": "clean = the source frame at full size with no titles or effects (default); shown = the finished frame at 1080p" },

@@ -92,14 +92,53 @@ fn audio_codec(out: &Path) -> &'static [&'static str] {
     }
 }
 
-/// Writes the timeline's audio mix over the clip's span (`.mp3`, `.wav` or `.m4a`).
-/// Returns the length in seconds.
-pub fn export_audio(project: &Project, clip_id: Id, out: &Path) -> Result<f64> {
+/// HeyGen won't take audio shorter than this.
+pub const HEYGEN_MIN_SECONDS: f64 = 10.0;
+
+/// The stretch of timeline an audio export covers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AudioSpan {
+    /// Timeline time the audio starts at.
+    pub start: f64,
+    pub seconds: f64,
+    /// How far before the clip the audio starts (0 unless the clip is near the end of the
+    /// timeline): trim this much off the front of a video made from it.
+    pub lead_in: f64,
+}
+
+/// The span for a clip's audio when it must last at least `min_seconds`: from the clip's
+/// first frame, so a video made from it lines up with the clip; extended past the clip's
+/// end when it is shorter, and moved earlier only when the timeline ends too soon.
+pub fn audio_span(clip: &Clip, timeline_end: f64, min_seconds: f64) -> AudioSpan {
+    let len = clip.duration.max(min_seconds.max(0.0));
+    let end = timeline_end.max(clip.end());
+    let start = if clip.start + len > end {
+        (end - len).max(0.0)
+    } else {
+        clip.start
+    };
+    let seconds = len.min(end - start);
+    AudioSpan {
+        start,
+        seconds,
+        lead_in: clip.start - start,
+    }
+}
+
+/// Writes the timeline's audio mix from the clip's start for at least `min_seconds`
+/// (0 = the clip's own length), as `.mp3`, `.wav` or `.m4a`. Returns what it covers.
+pub fn export_audio(
+    project: &Project,
+    clip_id: Id,
+    min_seconds: f64,
+    out: &Path,
+) -> Result<AudioSpan> {
     let c = project
         .clip(clip_id)
         .ok_or_else(|| anyhow!("that clip no longer exists"))?;
-    let (lo, hi) = (c.start, c.end());
-    let len = hi - lo;
+    let span = audio_span(c, project.duration(), min_seconds);
+    let (lo, len) = (span.start, span.seconds);
+    let hi = lo + len;
     let mut snap = crop(project, lo, hi);
     // A measured master gain is a fixed gain + limiter, so the clip's audio matches the
     // full export. The single-pass `loudnorm` fallback is dynamic: on a few seconds it
@@ -118,7 +157,7 @@ pub fn export_audio(project: &Project, clip_id: Id, out: &Path) -> Result<f64> {
         bail!("there is no audio under this clip (every clip there is silent or muted)");
     }
     let work = ffmpeg::work_dir("clip-audio")?;
-    let result = (|| -> Result<f64> {
+    let result = (|| -> Result<AudioSpan> {
         let g = export::build_graph(&snap, 360, snap.fps, &work, Some(len), false, true)?;
         let label = g.audio_label.context("no audio under this clip")?;
         let o = ffmpeg::command(&ffmpeg::ffmpeg_bin())
@@ -145,7 +184,7 @@ pub fn export_audio(project: &Project, clip_id: Id, out: &Path) -> Result<f64> {
                 String::from_utf8_lossy(&o.stderr).trim()
             );
         }
-        Ok(len)
+        Ok(span)
     })();
     let _ = std::fs::remove_dir_all(&work);
     result
@@ -319,6 +358,49 @@ mod tests {
         );
     }
 
+    #[test]
+    fn audio_span_starts_at_the_clip_and_runs_on() {
+        let (p, vid, _) = project();
+        let c = p.clip(vid).unwrap(); // 2–5 s
+                                      // The clip's own length.
+        assert_eq!(
+            audio_span(c, 30.0, 0.0),
+            AudioSpan {
+                start: 2.0,
+                seconds: 3.0,
+                lead_in: 0.0
+            }
+        );
+        // HeyGen's 10 s: from the clip's start, on past its end.
+        assert_eq!(
+            audio_span(c, 30.0, HEYGEN_MIN_SECONDS),
+            AudioSpan {
+                start: 2.0,
+                seconds: 10.0,
+                lead_in: 0.0
+            }
+        );
+        // A minimum below the clip's length never cuts the clip short.
+        assert_eq!(audio_span(c, 30.0, 1.0).seconds, 3.0);
+        // The timeline ends at 8 s: start 2 s earlier, and say so.
+        assert_eq!(
+            audio_span(c, 8.0, 10.0),
+            AudioSpan {
+                start: 0.0,
+                seconds: 8.0,
+                lead_in: 2.0
+            }
+        );
+        assert_eq!(
+            audio_span(c, 11.0, 10.0),
+            AudioSpan {
+                start: 1.0,
+                seconds: 10.0,
+                lead_in: 1.0
+            }
+        );
+    }
+
     /// Real FFmpeg: a 440 Hz song and a coloured video; the audio comes out the clip's
     /// length and the clean still the source's full size.
     #[test]
@@ -368,11 +450,21 @@ mod tests {
         // Single-pass loudness on (as in Post LA Remix): the file must still be full length.
         p.audio.loudness = Some(-14.0);
         let audio = dir.join("a.wav");
-        let len = export_audio(&p, vid, &audio).unwrap();
-        assert!((len - 3.0).abs() < 1e-9);
+        let span = export_audio(&p, vid, 0.0, &audio).unwrap();
+        assert!((span.seconds - 3.0).abs() < 1e-9);
         let info = ffmpeg::probe(&audio).unwrap();
         assert!(
             (info.duration - 3.0).abs() < 0.05,
+            "audio is {} s",
+            info.duration
+        );
+        // At least 6 s: runs on past the clip's end into the song.
+        let long = dir.join("long.mp3");
+        let span = export_audio(&p, vid, 6.0, &long).unwrap();
+        assert_eq!((span.start, span.lead_in), (2.0, 0.0));
+        let info = ffmpeg::probe(&long).unwrap();
+        assert!(
+            (info.duration - 6.0).abs() < 0.08,
             "audio is {} s",
             info.duration
         );
@@ -385,7 +477,7 @@ mod tests {
         assert!(shown.is_file());
         // The song clip itself muted: nothing to export.
         p.clip_mut(aid).unwrap().volume = 0.0;
-        assert!(export_audio(&p, vid, &dir.join("none.mp3")).is_err());
+        assert!(export_audio(&p, vid, 0.0, &dir.join("none.mp3")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

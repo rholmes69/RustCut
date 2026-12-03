@@ -3,21 +3,50 @@
 //! result back with "Replace clip…".
 
 use crate::app::EditorApp;
-use crate::clip_export::{self, FrameMode};
+use crate::clip_export::{self, AudioSpan, FrameMode};
 use crate::model::Id;
 use crate::task::{Task, TaskState};
 use egui::Context;
 use std::path::{Path, PathBuf};
 
-#[derive(Default)]
 pub struct ClipExportUi {
     job: Option<Task<String>>,
+    /// The audio lasts at least this long (0 = the clip's own length). HeyGen needs 10 s.
+    pub min_seconds: f64,
+}
+
+impl Default for ClipExportUi {
+    fn default() -> Self {
+        Self {
+            job: None,
+            min_seconds: clip_export::HEYGEN_MIN_SECONDS,
+        }
+    }
 }
 
 impl ClipExportUi {
     pub fn busy(&self) -> bool {
         self.job.is_some()
     }
+}
+
+/// The audio length row for the clip's menu: "Audio length: at least [10.0] s".
+pub fn length_row(ui: &mut egui::Ui, app_min: &mut f64, clip_len: f64) {
+    ui.horizontal(|ui| {
+        ui.label("Audio: at least");
+        ui.add(egui::DragValue::new(app_min).range(0.0..=600.0).speed(0.5).fixed_decimals(1).suffix(" s"))
+            .on_hover_text("The audio starts at the clip's first frame and runs on past its end to this length.\n0 = the clip's own length. HeyGen needs at least 10 s.");
+        if ui.small_button("10 s").on_hover_text("HeyGen's minimum").clicked() {
+            *app_min = clip_export::HEYGEN_MIN_SECONDS;
+        }
+    });
+    let len = clip_len.max(*app_min);
+    let note = if len > clip_len + 0.05 {
+        format!("{len:.1} s: the clip ({clip_len:.1} s) and the song after it")
+    } else {
+        format!("{len:.1} s: the clip's own length")
+    };
+    ui.label(crate::ui::widgets::dim(note).small());
 }
 
 /// The project's folder, else the user's Videos folder.
@@ -45,6 +74,28 @@ fn stem(app: &EditorApp, id: Id) -> Option<String> {
         .map(|c| clip_export::file_stem(&name, c))
 }
 
+/// The span the audio will cover, worked out before asking where to save it.
+fn span(app: &EditorApp, id: Id) -> Option<AudioSpan> {
+    let c = app.project.clip(id)?;
+    Some(clip_export::audio_span(
+        c,
+        app.project.duration(),
+        app.clip_export.min_seconds,
+    ))
+}
+
+/// "Saved 10.0 s of audio to …", plus how to line it up when it starts before the clip.
+fn audio_note(span: &AudioSpan) -> String {
+    let mut s = format!("{:.1} s of audio", span.seconds);
+    if span.lead_in > 0.005 {
+        s += &format!(
+            " (the song ends soon after this clip, so it starts {:.2} s before the clip: trim {:.2} s off the front of the finished video)",
+            span.lead_in, span.lead_in
+        );
+    }
+    s
+}
+
 fn start(
     app: &mut EditorApp,
     ctx: &Context,
@@ -59,11 +110,13 @@ fn start(
 }
 
 pub fn export_audio(app: &mut EditorApp, ctx: &Context, id: Id) {
-    let Some(stem) = stem(app, id) else { return };
+    let (Some(stem), Some(sp)) = (stem(app, id), span(app, id)) else {
+        return;
+    };
     let Some(out) = rfd::FileDialog::new()
         .set_title("Export the audio under this clip")
         .set_directory(start_dir(app))
-        .set_file_name(format!("{stem} audio.mp3"))
+        .set_file_name(format!("{stem} audio {:.0}s.mp3", sp.seconds))
         .add_filter("MP3", &["mp3"])
         .add_filter("WAV", &["wav"])
         .add_filter("M4A (AAC)", &["m4a"])
@@ -71,10 +124,10 @@ pub fn export_audio(app: &mut EditorApp, ctx: &Context, id: Id) {
     else {
         return;
     };
-    let project = app.project.clone();
+    let (project, min) = (app.project.clone(), app.clip_export.min_seconds);
     start(app, ctx, "the audio", move || {
-        let len = clip_export::export_audio(&project, id, &out)?;
-        Ok(format!("Saved {len:.1} s of audio to {}", out.display()))
+        let span = clip_export::export_audio(&project, id, min, &out)?;
+        Ok(format!("Saved {} to {}", audio_note(&span), out.display()))
     });
 }
 
@@ -114,7 +167,9 @@ pub fn export_frame(app: &mut EditorApp, ctx: &Context, id: Id, mode: FrameMode)
 
 /// The audio (MP3) and a clean still (PNG) into one folder.
 pub fn export_both(app: &mut EditorApp, ctx: &Context, id: Id) {
-    let Some(stem) = stem(app, id) else { return };
+    let (Some(stem), Some(sp)) = (stem(app, id), span(app, id)) else {
+        return;
+    };
     let Some(t) = app
         .project
         .clip(id)
@@ -129,14 +184,15 @@ pub fn export_both(app: &mut EditorApp, ctx: &Context, id: Id) {
     else {
         return;
     };
-    let project = app.project.clone();
+    let (project, min) = (app.project.clone(), app.clip_export.min_seconds);
     start(app, ctx, "the audio and the still", move || {
-        let audio = dir.join(format!("{stem} audio.mp3"));
+        let audio = dir.join(format!("{stem} audio {:.0}s.mp3", sp.seconds));
         let still = dir.join(format!("{stem} frame.png"));
-        let len = clip_export::export_audio(&project, id, &audio)?;
+        let span = clip_export::export_audio(&project, id, min, &audio)?;
         clip_export::export_frame(&project, id, t, FrameMode::Clean, &still)?;
         Ok(format!(
-            "Saved {len:.1} s of audio and a still to {}. Bring the finished video back with right-click → Replace clip…",
+            "Saved {} and a still to {}. Bring the finished video back with right-click → Replace clip…",
+            audio_note(&span),
             dir.display()
         ))
     });

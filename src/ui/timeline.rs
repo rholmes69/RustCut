@@ -486,6 +486,7 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
     let color_ref = app.color.reference;
     let retime_busy = app.retime.busy();
     let clip_export_busy = app.clip_export.busy();
+    let mut export_min_seconds = app.clip_export.min_seconds;
     let mut start_drag: Option<(Id, DragMode, f32)> = None;
     let mut hover_cursor: Option<CursorIcon> = None;
     {
@@ -587,6 +588,7 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
                         ui.menu_button("📤  Export from clip", |ui| {
                             ui.set_min_width(260.0);
                             ui.label(crate::ui::widgets::dim("For other tools (e.g. a singing avatar). Bring the result back with Replace clip.").small());
+                            crate::ui::clip_export::length_row(ui, &mut export_min_seconds, clip.duration);
                             if ui
                                 .add_enabled(!busy, Button::new("🎵  Audio under this clip…"))
                                 .on_hover_text("The timeline mix over this clip's span: the song exactly as it plays here")
@@ -798,6 +800,7 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
     if let Some(id) = clicked {
         app.selection = Some(id);
     }
+    app.clip_export.min_seconds = export_min_seconds;
     if let Some((id, action)) = menu_action {
         app.selection = Some(id);
         match action {
