@@ -161,6 +161,7 @@ impl<W: Write> Server<W> {
             "download_caption_model" => self.download_caption_model(a, progress),
             "export_srt" => self.export_srt(a),
             "export_clip_media" => self.export_clip_media(a),
+            "export_character_sheets" => self.export_character_sheets(a),
             "set_keyframes" => self.set_keyframes(a),
             "clear_keyframes" => self.clear_keyframes(a),
             "apply_motion_preset" => self.apply_motion_preset(a),
@@ -2755,6 +2756,17 @@ impl<W: Write> Server<W> {
         Ok(text_json(&out))
     }
 
+    fn export_character_sheets(&mut self, a: &Value) -> Result<Vec<Value>> {
+        let dir = self.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+        let sheets = crate::character_sheets::find(&self.project, dir.as_deref());
+        let list: Vec<Value> = sheets.iter().map(|s| json!({ "name": s.name, "kind": s.kind.label(), "path": s.path })).collect();
+        let Some(out) = opt_str(a, "output_dir")? else {
+            return Ok(text_json(&json!({ "sheets": list })));
+        };
+        let files = crate::character_sheets::export(&sheets, Path::new(out))?;
+        Ok(text_json(&json!({ "sheets": list, "written": files })))
+    }
+
     fn export_srt(&mut self, a: &Value) -> Result<Vec<Value>> {
         let path = PathBuf::from(req_str(a, "output")?);
         let segments = captions::timeline_segments(&self.project);
@@ -3093,6 +3105,9 @@ fn tool_definitions() -> Vec<Value> {
             "place": { "type": "string", "enum": ["replace", "above"], "description": "Replace the shot (default) or put the result on the track above" },
             "dry_run": boolean("Only report the span, estimate and wallet balance"),
         }), &["clip_id"], edit.clone()),
+        tool("export_character_sheets", "Export character sheets", "Lists the project's character sheets and reference photos (from its storyboards' cast, and images next to the project named <name>-character-sheet / <name>-reference / <cast name>-sheet). With output_dir, copies them there as \"<Name> - character sheet.png\" / \"<Name> - reference photo.png\".", json!({
+            "output_dir": string("Absolute folder to copy them into (created if missing). Omit to only list them"),
+        }), &[], edit.clone()),
         tool("export_clip_media", "Export clip audio and frame", "Writes the audio under a clip (the timeline mix over its span, e.g. the song as it plays there) and/or a still of it, for taking the shot into another tool such as a singing avatar. Bring the result back with import_media + replace_media.", json!({
             "clip_id": int("Clip id"),
             "audio_output": string("Absolute path for the audio: .mp3 (320k), .wav or .m4a"),
@@ -3549,7 +3564,7 @@ mod tests {
         assert!(s.handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let r = call(&mut s, 3, "tools/list", json!({}));
         let tools = r["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 74);
+        assert_eq!(tools.len(), 75);
         assert!(tools.iter().all(|t| t["inputSchema"]["type"] == "object"));
         assert_eq!(call(&mut s, 4, "ping", json!({}))["result"], json!({}));
     }

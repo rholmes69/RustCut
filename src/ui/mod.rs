@@ -2,6 +2,7 @@ pub mod ai;
 pub mod brand_kit;
 pub mod calendar;
 pub mod captions;
+pub mod character_sheets;
 pub mod economics;
 pub mod export_dialog;
 pub mod export_queue;
