@@ -160,6 +160,7 @@ impl<W: Write> Server<W> {
             "auto_caption" => self.auto_caption(a, progress),
             "download_caption_model" => self.download_caption_model(a, progress),
             "export_srt" => self.export_srt(a),
+            "export_clip_media" => self.export_clip_media(a),
             "set_keyframes" => self.set_keyframes(a),
             "clear_keyframes" => self.clear_keyframes(a),
             "apply_motion_preset" => self.apply_motion_preset(a),
@@ -2628,6 +2629,43 @@ impl<W: Write> Server<W> {
         })))
     }
 
+    fn export_clip_media(&mut self, a: &Value) -> Result<Vec<Value>> {
+        let id = req_id(a, "clip_id")?;
+        let c = self.project.clip(id).ok_or_else(|| anyhow!("no clip {id}"))?.clone();
+        let audio = opt_str(a, "audio_output")?.map(PathBuf::from);
+        let frame = opt_str(a, "frame_output")?.map(PathBuf::from);
+        if audio.is_none() && frame.is_none() {
+            bail!("give audio_output, frame_output or both");
+        }
+        for p in audio.iter().chain(frame.iter()) {
+            if let Some(dir) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+                if !dir.is_dir() {
+                    bail!("output folder does not exist: {}", dir.display());
+                }
+            }
+        }
+        let mode = match opt_str(a, "frame_mode")?.unwrap_or("clean") {
+            "clean" => crate::clip_export::FrameMode::Clean,
+            "shown" => crate::clip_export::FrameMode::Shown,
+            other => bail!("frame_mode must be clean or shown, not {other}"),
+        };
+        let mut out = json!({ "clip_id": id, "start": c.start, "end": c.end() });
+        if let Some(p) = &audio {
+            let min = opt_f64(a, "min_audio_seconds")?.unwrap_or(0.0).clamp(0.0, 600.0);
+            let span = crate::clip_export::export_audio(&self.project, id, min, p)?;
+            out["audio"] = json!({ "path": p, "start": span.start, "seconds": span.seconds, "lead_in": span.lead_in });
+        }
+        if let Some(p) = &frame {
+            let t = match opt_f64(a, "frame_time")? {
+                Some(t) => t,
+                None => c.start,
+            };
+            crate::clip_export::export_frame(&self.project, id, t, mode, p)?;
+            out["frame"] = json!({ "path": p, "time": t.clamp(c.start, c.end()), "mode": if mode == crate::clip_export::FrameMode::Clean { "clean" } else { "shown" } });
+        }
+        Ok(text_json(&out))
+    }
+
     fn export_srt(&mut self, a: &Value) -> Result<Vec<Value>> {
         let path = PathBuf::from(req_str(a, "output")?);
         let segments = captions::timeline_segments(&self.project);
@@ -2953,6 +2991,14 @@ fn tool_definitions() -> Vec<Value> {
             "y": num("Vertical position as a fraction of canvas height from the centre (default 0.33 = lower area; negative = top)"),
             "replace": boolean("Replace earlier auto-captions (default true)"),
         }), &[], edit.clone()),
+        tool("export_clip_media", "Export clip audio and frame", "Writes the audio under a clip (the timeline mix over its span, e.g. the song as it plays there) and/or a still of it, for taking the shot into another tool such as a singing avatar. Bring the result back with import_media + replace_media.", json!({
+            "clip_id": int("Clip id"),
+            "audio_output": string("Absolute path for the audio: .mp3 (320k), .wav or .m4a"),
+            "min_audio_seconds": num("Make the audio at least this long (default 0 = the clip's length; HeyGen needs 10). It starts at the clip's first frame and runs on past its end; near the end of the timeline it starts earlier, and lead_in says by how much"),
+            "frame_output": string("Absolute path for the still: .png or .jpg"),
+            "frame_time": num("Timeline time of the still (default the clip's first frame); clamped to the clip"),
+            "frame_mode": { "type": "string", "enum": ["clean", "shown"], "description": "clean = the source frame at full size with no titles or effects (default); shown = the finished frame at 1080p" },
+        }), &["clip_id"], edit.clone()),
         tool("export_srt", "Export SRT", "Writes the captions (or all text clips if there are no auto-captions) as a .srt subtitle file.", json!({
             "output": string("Absolute output path ending in .srt"),
         }), &["output"], edit.clone()),
@@ -3401,7 +3447,7 @@ mod tests {
         assert!(s.handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let r = call(&mut s, 3, "tools/list", json!({}));
         let tools = r["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 72);
+        assert_eq!(tools.len(), 73);
         assert!(tools.iter().all(|t| t["inputSchema"]["type"] == "object"));
         assert_eq!(call(&mut s, 4, "ping", json!({}))["result"], json!({}));
     }
