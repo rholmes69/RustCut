@@ -77,6 +77,14 @@ pub fn show(ctx: &Context, app: &mut EditorApp) {
                         app.export_zip_dialog();
                         ui.close_menu();
                     }
+                    if ui
+                        .button("🧑 Export character sheets…")
+                        .on_hover_text("Copy the cast's character sheets and reference photos to a folder, named after each person")
+                        .clicked()
+                    {
+                        crate::ui::character_sheets::export_dialog(app);
+                        ui.close_menu();
+                    }
                     if ui.button("📥 Import project zip…").on_hover_text("Unpack a RustCut project .zip and open it").clicked() {
                         app.import_zip_dialog();
                         ui.close_menu();
