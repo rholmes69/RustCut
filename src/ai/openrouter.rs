@@ -49,6 +49,8 @@ pub struct AiSettings {
     /// true = re-generate the shot as a performance (Seedance 2.0); false = fix the mouth only.
     pub lipsync_performance: bool,
     pub performance_model: String,
+    /// HeyGen API key for HeyGen lip-sync (HEYGEN_API_KEY takes precedence).
+    pub heygen_key: Option<String>,
     /// Copilot (type or speak to control the editor): a cloud model through OpenRouter
     /// instead of the local Ollama model, which model, and whether replies are spoken.
     pub copilot_cloud: bool,
@@ -74,6 +76,7 @@ impl Default for AiSettings {
             lipsync_model: "lipsync-2".into(),
             lipsync_performance: false,
             performance_model: super::performance::MODELS[0].0.into(),
+            heygen_key: None,
             copilot_cloud: false,
             copilot_model: DEFAULT_EDIT_MODEL.into(),
             copilot_speak: true,
@@ -124,6 +127,11 @@ impl AiSettings {
     /// The fal.ai key: environment first, then settings.
     pub fn fal_key(&self) -> Option<String> {
         super::lipsync::env_key().or_else(|| self.fal_key.clone().filter(|k| !k.trim().is_empty()).map(|k| k.trim().to_string()))
+    }
+
+    /// The HeyGen key: environment first, then settings.
+    pub fn heygen_key(&self) -> Option<String> {
+        super::heygen::env_key().or_else(|| self.heygen_key.clone().filter(|k| !k.trim().is_empty()).map(|k| k.trim().to_string()))
     }
 
     /// The voice profile for a character name (case-insensitive) or a voice id.

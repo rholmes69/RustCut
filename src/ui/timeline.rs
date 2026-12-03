@@ -45,6 +45,7 @@ enum ClipMenu {
     Beats,
     LipSync,
     LipSyncStudio,
+    HeyGen,
     Reshoot,
     Replace,
     Preview,
@@ -706,6 +707,14 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
                             pick(ClipMenu::LipSyncStudio);
                             ui.close_menu();
                         }
+                        if ui
+                            .button("🗣  HeyGen lip-sync…")
+                            .on_hover_text("HeyGen Avatar IV / Avatar 6: the shot's face sings the song under it; the result goes back over the shot")
+                            .clicked()
+                        {
+                            pick(ClipMenu::HeyGen);
+                            ui.close_menu();
+                        }
                     }
                     ui.separator();
                     if ui.button(RichText::new("🗑  Delete").color(theme::DANGER)).clicked() {
@@ -844,6 +853,7 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
             }
             ClipMenu::LipSync => crate::ui::voice::open_lipsync(app, id),
             ClipMenu::LipSyncStudio => crate::ui::lipsync_studio::open_for(app, id),
+            ClipMenu::HeyGen => crate::ui::heygen::open(app, &ctx, id),
             ClipMenu::Reshoot => crate::ui::reshoot::open(app, id),
             ClipMenu::Replace => crate::ui::replace::open(app, id),
             ClipMenu::EditGraphic => crate::ui::motion_graphics::open_edit(app, id),
