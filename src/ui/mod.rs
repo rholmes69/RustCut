@@ -12,6 +12,7 @@ pub mod local_ai;
 pub mod drive_link;
 pub mod lipsync_studio;
 pub mod gdrive;
+pub mod heygen;
 pub mod google;
 pub mod motion_graphics;
 pub mod music;

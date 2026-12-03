@@ -266,6 +266,10 @@ pub fn show(ctx: &Context, app: &mut EditorApp) {
                         crate::ui::lipsync_studio::open_new(app);
                         ui.close_menu();
                     }
+                    if ui.button("🗣 HeyGen lip-sync…").on_hover_text("For the selected shot: HeyGen Avatar IV / Avatar 6 make its face sing the song under it").clicked() {
+                        crate::ui::heygen::open_selected(app, ctx);
+                        ui.close_menu();
+                    }
                     if ui.button("🔀 Smart transitions (local AI, free)…").clicked() {
                         app.local.transitions_open = true;
                         ui.close_menu();

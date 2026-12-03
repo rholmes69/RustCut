@@ -6,6 +6,7 @@ pub mod elevenlabs;
 pub mod faces;
 pub mod highlights;
 pub mod image_gen;
+pub mod heygen;
 pub mod lipsync;
 pub mod lipsync_check;
 pub mod lipsync_studio;

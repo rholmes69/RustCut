@@ -180,6 +180,7 @@ impl<W: Write> Server<W> {
             "clone_voice" => self.clone_voice(a),
             "lip_sync" => self.lip_sync(a),
             "lip_sync_still" => self.lip_sync_still(a, progress.clone()),
+            "heygen_lip_sync" => self.heygen_lip_sync(a, progress.clone()),
             "detect_faces" => self.detect_faces(a),
             "lipsync_takes" => self.lipsync_takes(a),
             "lipsync_check" => self.lipsync_check(a),
@@ -2192,6 +2193,94 @@ impl<W: Write> Server<W> {
         })))
     }
 
+    /// HeyGen Avatar IV / Avatar 6: the clip's face sings the song under it; the video goes
+    /// back over the clip, muted, as a take.
+    fn heygen_lip_sync(&mut self, a: &Value, progress: Option<Value>) -> Result<Vec<Value>> {
+        use crate::ai::heygen::{self, Engine, Options};
+        let clip = req_id(a, "clip_id")?;
+        let c = self.project.clip(clip).cloned().ok_or_else(|| anyhow!("no clip {clip}"))?;
+        let engine = match opt_str(a, "engine")? {
+            Some(e) => Engine::parse(e).ok_or_else(|| anyhow!("engine must be avatar_iv, avatar_6 or avatar_6_turbo"))?,
+            None => Engine::AvatarIv,
+        };
+        let mut opts = Options::new(engine);
+        if let Some(r) = opt_str(a, "resolution")? {
+            if !engine.resolutions().contains(&r) {
+                bail!("{} takes resolution {:?}", engine.label(), engine.resolutions());
+            }
+            opts.resolution = r.to_string();
+        }
+        if let Some(x) = opt_str(a, "expressiveness")? {
+            if !engine.expressiveness().contains(&x) {
+                bail!("{} takes expressiveness {:?}", engine.label(), engine.expressiveness());
+            }
+            opts.expressiveness = x.to_string();
+        }
+        opts.motion_prompt = opt_str(a, "motion_prompt")?.unwrap_or("").to_string();
+        opts.fast = opt_bool(a, "fast")?.unwrap_or(false) && engine.is_avatar6();
+        let min = opt_f64(a, "min_audio_seconds")?.unwrap_or(crate::clip_export::HEYGEN_MIN_SECONDS).clamp(0.0, 600.0);
+        let image = opt_str(a, "image")?.map(PathBuf::from);
+        if let Some(i) = &image {
+            if !i.is_file() {
+                bail!("image not found: {}", i.display());
+            }
+        }
+        let t = opt_f64(a, "frame_time")?.unwrap_or(c.start);
+        let placement = match opt_str(a, "place")?.unwrap_or("replace") {
+            "replace" => crate::ai::lipsync::Placement::Replace,
+            "above" => crate::ai::lipsync::Placement::Above,
+            other => bail!("place must be replace or above, not {other}"),
+        };
+        let span = crate::clip_export::audio_span(&c, self.project.duration(), min);
+        let settings = crate::ai::openrouter::AiSettings::load();
+        let key = settings.heygen_key();
+        let summary = json!({
+            "engine": engine.label(), "resolution": opts.resolution, "expressiveness": opts.expressiveness, "fast": opts.fast,
+            "audio": { "start": round3(span.start), "seconds": round3(span.seconds), "lead_in": round3(span.lead_in) },
+            "face": match &image { Some(i) => json!(i), None => json!({ "clean_frame_at": round3(t.clamp(c.start, c.end())) }) },
+            "estimated_usd": (opts.estimate(span.seconds) * 100.0).round() / 100.0,
+            "has_key": key.is_some(),
+        });
+        if opt_bool(a, "dry_run")?.unwrap_or(false) {
+            let mut s = summary;
+            if let Some(k) = &key {
+                s["wallet_usd"] = match heygen::balance(k) {
+                    Ok(b) => json!(b.usd),
+                    Err(e) => json!(format!("{e:#}")),
+                };
+            }
+            return Ok(text_json(&s));
+        }
+        let key = key.ok_or_else(|| anyhow!("No HeyGen API key: add it in RustCut (right-click a shot → HeyGen lip-sync) or set HEYGEN_API_KEY"))?;
+        let dir = crate::ai::video_gen::output_dir(self.path.as_deref()).join("heygen");
+        let stem = format!("{} {}", self.path.as_deref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "clip".into()), round3(c.start));
+        let work = crate::media::ffmpeg::work_dir("heygen")?;
+        let cancel = AtomicBool::new(false);
+        let result = (|| -> Result<(heygen::Rendered, heygen::Inputs)> {
+            let inputs = heygen::prepare(&self.project, clip, image.as_deref(), t, min, &work)?;
+            std::fs::create_dir_all(&dir)?;
+            let out = heygen::output_path(&dir, &stem);
+            let keep = |p: &PathBuf, suffix: &str| -> Result<PathBuf> {
+                let dst = out.with_file_name(format!("{}{suffix}", out.file_stem().unwrap_or_default().to_string_lossy()));
+                std::fs::copy(p, &dst)?;
+                Ok(dst)
+            };
+            let inputs = heygen::Inputs { image: keep(&inputs.image, " face.jpg")?, audio: keep(&inputs.audio, " audio.mp3")?, span: inputs.span };
+            let mut notify = progress_notifier(&mut self.out, progress);
+            let r = heygen::run(&key, &inputs, &opts, &stem, &out, &cancel, &mut |x, s| notify(x, s))?.ok_or_else(|| anyhow!("cancelled"))?;
+            Ok((r, inputs))
+        })();
+        let _ = std::fs::remove_dir_all(&work);
+        let (r, inputs) = result?;
+        let id = heygen::apply(&mut self.project, clip, &r, &inputs.span, placement)?;
+        Ok(text_json(&json!({
+            "summary": summary,
+            "charged_usd": r.charged.map(|u| (u * 100.0).round() / 100.0),
+            "video": r.path, "face": inputs.image, "audio": inputs.audio,
+            "clip": self.clip_json_by_id(id),
+        })))
+    }
+
     /// Boxes every face in a clip's frames (OpenRouter vision model, about a cent).
     fn detect_faces(&mut self, a: &Value) -> Result<Vec<Value>> {
         use crate::ai::faces;
@@ -2991,6 +3080,19 @@ fn tool_definitions() -> Vec<Value> {
             "y": num("Vertical position as a fraction of canvas height from the centre (default 0.33 = lower area; negative = top)"),
             "replace": boolean("Replace earlier auto-captions (default true)"),
         }), &[], edit.clone()),
+        tool("heygen_lip_sync", "HeyGen lip-sync", "HeyGen Avatar IV / Avatar 6 (paid, HeyGen API wallet): the clip's face (a clean frame, or an image file) sings the song under the clip. The audio starts at the clip's first frame and lasts at least min_audio_seconds (default 10); the video goes back over the clip, muted and lined up, as a take. Always do a dry_run first (estimate, audio span, wallet balance) and ask before spending.", json!({
+            "clip_id": int("The shot to lip-sync"),
+            "engine": { "type": "string", "enum": ["avatar_iv", "avatar_6", "avatar_6_turbo"], "description": "Default avatar_iv" },
+            "resolution": { "type": "string", "enum": ["720p", "1080p", "2k"], "description": "Avatar IV: 720p/1080p; Avatar 6: 1080p/2k (default 1080p)" },
+            "expressiveness": { "type": "string", "enum": ["low", "medium", "high", "default", "less"], "description": "Avatar IV: low/medium/high (default medium); Avatar 6: default/less" },
+            "motion_prompt": string("Optional gestures, expression, posture and camera"),
+            "fast": boolean("Avatar 6 fast service tier (2× the price)"),
+            "min_audio_seconds": num("Audio at least this long (default 10)"),
+            "image": string("Face image file (.png/.jpg) instead of a clean frame of the clip"),
+            "frame_time": num("Timeline time of the clean frame (default the clip's first frame)"),
+            "place": { "type": "string", "enum": ["replace", "above"], "description": "Replace the shot (default) or put the result on the track above" },
+            "dry_run": boolean("Only report the span, estimate and wallet balance"),
+        }), &["clip_id"], edit.clone()),
         tool("export_clip_media", "Export clip audio and frame", "Writes the audio under a clip (the timeline mix over its span, e.g. the song as it plays there) and/or a still of it, for taking the shot into another tool such as a singing avatar. Bring the result back with import_media + replace_media.", json!({
             "clip_id": int("Clip id"),
             "audio_output": string("Absolute path for the audio: .mp3 (320k), .wav or .m4a"),
@@ -3447,7 +3549,7 @@ mod tests {
         assert!(s.handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let r = call(&mut s, 3, "tools/list", json!({}));
         let tools = r["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 73);
+        assert_eq!(tools.len(), 74);
         assert!(tools.iter().all(|t| t["inputSchema"]["type"] == "object"));
         assert_eq!(call(&mut s, 4, "ping", json!({}))["result"], json!({}));
     }

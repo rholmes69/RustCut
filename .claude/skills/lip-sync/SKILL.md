@@ -18,6 +18,7 @@ description: Make characters in a RustCut timeline lip-sync to a song or dialogu
 | **Performance shot** (Seedance 2.0 via fal.ai) | `performance_shot` | Singing. Re-generates the shot from a still with the song audio and lyrics | Fast ≈ 24¢/s, best ≈ 30¢/s, of generated video |
 | **Fix the mouth** (Sync lipsync-2) | `lip_sync` | Dialogue over existing footage | ≈ 5¢/s (pro ≈ 8.3¢/s) |
 | **Animate + sync** (Wan/Hailuo/Kling, then lipsync-2-pro) | `lip_sync_still` | A still of the singer; likenesses Seedance refuses; a calm, clean mouth | ≈ 6¢/s of video + 8.3¢/s of sync (≈ 1.66 USD for 10.6 s) |
+| **HeyGen** (Avatar IV / Avatar 6) | `heygen_lip_sync` | Singing from one still of the face (a clean frame of the shot, or an image), with at least 10 s of the song | Avatar IV ≈ 5¢/s, Avatar 6 ≈ 6.7¢/s (estimates; fast tier 2×). The real charge is read from the HeyGen wallet |
 
 **When Seedance refuses** (`performance_shot` now returns `{refused: true, charged: false}` instead of an error), switch to `lip_sync_still {method: "animate_sync"}`. It uses a steady-face prompt (soft lips, no tears, face to camera, push-in that stops at chest height): on Bond Money's choir redo, a wide-open crying mouth from a big emotional prompt came out with jagged teeth after lipsync-2; this template plus the pro model was clean.
 
@@ -55,6 +56,21 @@ The project must be closed in RustCut, or the user must reload it afterwards wit
 ## Fix the mouth (dialogue)
 1. Put the line on an audio track over the shot as a Voice clip. `speak_line` can generate it with ElevenLabs in a cloned voice (Aishyla and Aidan B. exist; only for voices the user has rights to).
 2. `lip_sync {video_clip_id, voice_clip_id?, model: "lipsync-2"|"lipsync-2-pro"}`. Only the span under the line (plus 0.15 s) is replaced. The clip's speed must be 1×.
+
+## HeyGen (Avatar IV / Avatar 6, the MCP server built after 2026-12-03)
+The HeyGen API key is saved in RustCut (right-click a shot → **🗣 HeyGen lip-sync…**) or comes from `HEYGEN_API_KEY`. Never print it. HeyGen bills a prepaid USD API wallet, separate from a HeyGen web plan.
+1. **Dry run:** `heygen_lip_sync {clip_id, dry_run: true}`. It returns:
+   - the audio span: from the clip's first frame, lasting at least `min_audio_seconds` (default 10);
+   - the face: a clean frame of the clip at `frame_time`, or `image`;
+   - the estimate and the wallet balance.
+
+   Quote it and get a yes.
+2. **Run:** the same call without `dry_run`. Options:
+   - `engine`: `avatar_iv` takes 720p/1080p and expressiveness low/medium/high. `avatar_6` and `avatar_6_turbo` take 1080p/2k, expressiveness default/less, and `fast` (2× the price).
+   - `motion_prompt`, and `place`: replace or above.
+
+   It takes a few minutes. The video goes back over the clip as a take, muted and lined up. Near the end of the song the audio starts earlier, and `lead_in` says by how much. The face, audio and video are kept in `<project>/RustCut AI/heygen/`.
+3. `save_project`, then check the mouth as below.
 
 ## Check the result
 - Frames: `ffmpeg -i <result.mp4> -vf "fps=2,scale=480:-2,tile=5x2:padding=3" -frames:v 1 check.jpg`. Look for an open or closed mouth on the sung or spoken syllables, an unchanged face, outfit and setting, and no cuts or subtitles.

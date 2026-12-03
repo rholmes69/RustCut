@@ -64,6 +64,7 @@ pub struct EditorApp {
     pub economics: ui::economics::EconomicsUi,
     pub voice: ui::voice::VoiceUi,
     pub reshoot: ui::reshoot::ReshootUi,
+    pub heygen: ui::heygen::HeygenUi,
     pub replace: ui::replace::ReplaceUi,
     pub media_preview: ui::media_preview::MediaPreview,
     pub clip_board: ui::clip_board::ClipBoard,
@@ -132,6 +133,7 @@ impl EditorApp {
             economics: Default::default(),
             voice: Default::default(),
             reshoot: Default::default(),
+            heygen: Default::default(),
             replace: Default::default(),
             media_preview: Default::default(),
             clip_board: Default::default(),
@@ -962,6 +964,7 @@ impl eframe::App for EditorApp {
         ui::local_ai::poll(self);
         ui::voice::poll(self);
         ui::reshoot::poll(self, ctx);
+        ui::heygen::poll(self, ctx);
         ui::rough_cut::poll(self);
         ui::copilot::poll(ctx, self);
         ui::color::poll(self);
@@ -995,6 +998,7 @@ impl eframe::App for EditorApp {
         ui::economics::window(ctx, self);
         ui::voice::window(ctx, self);
         ui::reshoot::window(ctx, self);
+        ui::heygen::window(ctx, self);
         ui::replace::window(ctx, self);
         ui::clip_board::window(ctx, self);
         ui::media_preview::window(ctx, self);
