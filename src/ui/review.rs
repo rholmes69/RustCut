@@ -20,6 +20,10 @@ pub struct ReviewUi {
     pub seconds: f64,
     pub vertical: bool,
     pub end_card: String,
+    /// Put the project's intro and outro title cards on the teaser.
+    pub with_cards: bool,
+    /// The cards found (or chosen) for this project; `None` = not looked yet.
+    cards: Option<highlights::Cards>,
     window: Option<Window>,
     made: Option<PathBuf>,
 }
@@ -37,6 +41,8 @@ impl Default for ReviewUi {
             seconds: 30.0,
             vertical: false,
             end_card: "Full video out now".into(),
+            with_cards: true,
+            cards: None,
             window: None,
             made: None,
         }
@@ -216,7 +222,8 @@ pub fn continuity_window(ctx: &Context, app: &mut EditorApp) {
 /// Saves a teaser project next to the current one. Returns its path.
 pub fn create_teaser(app: &mut EditorApp, seconds: f64, vertical: bool, end_card: &str) -> Result<(PathBuf, Window), String> {
     let w = highlights::best(&app.project, seconds).ok_or("Add clips to the timeline first")?;
-    let teaser = highlights::make(&app.project, &w, end_card, vertical);
+    let cards = if app.review.with_cards { cards(app).clone() } else { highlights::Cards::default() };
+    let teaser = highlights::make(&app.project, &w, end_card, vertical, &cards);
     let dir = project_dir(app).ok_or("Save the project first — the teaser is saved next to it")?;
     let file = format!("{}{}.rcproj", teaser.name, if vertical { " (9x16)" } else { "" });
     let path = dir.join(file.replace(['/', '\\', ':'], "-"));
@@ -226,12 +233,45 @@ pub fn create_teaser(app: &mut EditorApp, seconds: f64, vertical: bool, end_card
     Ok((path, w))
 }
 
+/// The project's intro and outro cards, looked up once per project.
+fn cards(app: &mut EditorApp) -> &highlights::Cards {
+    if app.review.cards.is_none() {
+        let dir = project_dir(app);
+        app.review.cards = Some(highlights::find_cards(&app.project, dir.as_deref()));
+    }
+    app.review.cards.as_ref().expect("just set")
+}
+
+/// One card's row: its file name (or "none found") and a Choose… button.
+fn card_row(ui: &mut egui::Ui, label: &str, card: &mut Option<crate::model::MediaItem>, err: &mut Option<String>) {
+    ui.horizontal(|ui| {
+        ui.label(format!("{label}:"));
+        match card {
+            Some(m) => ui.label(widgets::dim(m.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).small()),
+            None => ui.label(widgets::dim("none found").small()),
+        };
+        if ui.small_button("Choose…").clicked() {
+            if let Some(p) = rfd::FileDialog::new().add_filter("Video", &["mov", "mp4", "webm"]).pick_file() {
+                match crate::media::ffmpeg::probe(&p) {
+                    Ok(info) => *card = Some(info.into_media_item(p)),
+                    Err(e) => *err = Some(format!("Could not read {}: {e:#}", p.display())),
+                }
+            }
+        }
+        if card.is_some() && ui.small_button("✕").on_hover_text("Leave this card out").clicked() {
+            *card = None;
+        }
+    });
+}
+
 pub fn teaser_window(ctx: &Context, app: &mut EditorApp) {
     if !app.review.teaser_open {
         return;
     }
+    cards(app);
     let mut open = true;
     let (mut find, mut create, mut export, mut open_it) = (false, false, false, false);
+    let mut card_err: Option<String> = None;
     egui::Window::new(RichText::new("🎬 Teaser / trailer").strong()).id(egui::Id::new("teaser")).open(&mut open).default_width(400.0).resizable(false).show(ctx, |ui| {
         let rv = &mut app.review;
         ui.label(widgets::dim("Finds the best part of the video — song energy, a chorus start, lively cutting and many different shots — and makes it a project of its own. Free; nothing in this project changes.").small());
@@ -246,9 +286,27 @@ pub fn teaser_window(ctx: &Context, app: &mut EditorApp) {
             }
         });
         ui.checkbox(&mut rv.vertical, "Vertical 9:16 (Shorts, Reels, TikTok)");
-        ui.horizontal(|ui| {
-            ui.label("End card");
-            ui.add(egui::TextEdit::singleline(&mut rv.end_card).desired_width(220.0).hint_text("empty = none"));
+        ui.checkbox(&mut rv.with_cards, "Add the intro and outro cards")
+            .on_hover_text("The intro plays over the opening shot; the outro follows the last shot with a dip to black, and the song carries on under it");
+        if rv.with_cards {
+            if let Some(cards) = rv.cards.as_mut() {
+                ui.indent("teaser-cards", |ui| {
+                    card_row(ui, "Intro", &mut cards.intro, &mut card_err);
+                    card_row(ui, "Outro", &mut cards.outro, &mut card_err);
+                    if rv.vertical && !cards.is_empty() {
+                        ui.label(widgets::dim("In 9:16 the 16:9 cards are fitted to the width, so their titles aren't cropped.").small());
+                    }
+                });
+            }
+        }
+        let has_outro = rv.with_cards && rv.cards.as_ref().is_some_and(|c| c.outro.is_some());
+        ui.add_enabled_ui(!has_outro, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("End card");
+                ui.add(egui::TextEdit::singleline(&mut rv.end_card).desired_width(220.0).hint_text("empty = none"));
+            })
+            .response
+            .on_disabled_hover_text("The outro card takes its place");
         });
         ui.horizontal(|ui| {
             if ui.button("🔎 Find the best part").clicked() {
@@ -278,6 +336,9 @@ pub fn teaser_window(ctx: &Context, app: &mut EditorApp) {
             });
         }
     });
+    if let Some(e) = card_err {
+        app.notify_error(e);
+    }
     if find {
         app.review.window = highlights::best(&app.project, app.review.seconds);
         if let Some(w) = &app.review.window {
