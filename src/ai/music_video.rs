@@ -673,7 +673,16 @@ total spent: ${:.3}", sb.dir.display(), sb.spent);
                 if let Ok(lyr) = std::env::var("MV_LYRICS") {
                     let text = std::fs::read_to_string(lyr).unwrap();
                     let t = std::time::Instant::now();
-                    let lines = crate::lyrics::timed_lines(&p, song_clip, &crate::lyrics::Input::Text(text.clone()), "en", &cancel, &mut |_, _| {}).unwrap().unwrap();
+                    // MV_VOCALS=lead-vocal stem: time the lyrics against the isolated vocal (no
+                    // piano or drums to confuse the transcription); the full mix stays on the timeline.
+                    let mut align = p.clone();
+                    if let Ok(v) = std::env::var("MV_VOCALS") {
+                        if let Some(item) = align.media.iter_mut().find(|x| x.id == m) {
+                            item.path = v.into();
+                        }
+                        println!("lyric timing from the vocal stem");
+                    }
+                    let lines = crate::lyrics::timed_lines(&align, song_clip, &crate::lyrics::Input::Text(text.clone()), "en", &cancel, &mut |_, _| {}).unwrap().unwrap();
                     let style = std::env::var("MV_LYRIC_STYLE").ok().and_then(|s| crate::lyrics::LyricStyle::parse(&s)).unwrap_or(crate::lyrics::LyricStyle::Karaoke);
                     let n = crate::lyrics::apply_lyrics(&mut p, &lines, style, 0.36, false);
                     println!("lyrics: {} lines → {n} clips in {:?}", lines.len(), t.elapsed());
