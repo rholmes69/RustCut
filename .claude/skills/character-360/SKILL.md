@@ -28,7 +28,7 @@ K=.claude/skills/character-360/templates
 Copy `$K/face-sheet.txt` and `$K/outfit-sheet.txt` into `$D` and rewrite the character, hair, jewellery and outfit parts. Keep the structure:
 - three equal columns: **FRONT, SIDE** (a full 90° profile, LEFT side to camera), **BACK**;
 - identical scale and head height, room above the hair;
-- a plain light-grey seamless background, flat diffuse light, "shot on 35mm film";
+- a plain empty grey **barren outdoor** background under an overcast sky (not a studio: outdoor light gives real skin texture, the AI Video Realism tip), flat diffuse light, "shot on 35mm film";
 - for the outfit, a **headless** figure: no head, no neck, empty background above the collarbones, "NOT cropped at the neck", with hands in the character's skin tone;
 - spell out what is seen from each side (the back of a dress, how the hair falls).
 
@@ -38,7 +38,7 @@ cd /c/Users/sales/MyVideoEditor && for n in face outfit; do env -u OPENROUTER_AP
 This writes `<name>-face-character-sheet.png` and `<name>-outfit-character-sheet.png`. Look at both. Gemini often crops the outfit at the chin instead of making it headless, and draws a three-quarter view instead of a profile. The start frame (step 3) fixes the first; the second is fine.
 
 ## 3. Single-view start frames (paid, about 14¢)
-RustCut's image-to-video models start **from a first frame**. Starting on a three-panel image goes wrong, so draw one front view of each, 16:9, centred on grey, using the sheet as the reference (`$K/face-start.txt`, `$K/outfit-start.txt`; set `MV_SHEET_REF` to the sheet). Face: collarbone up, head about 2/3 of the frame height. Outfit: full length, about 85% of the frame height, "NO head, NO neck, NO chin".
+RustCut's image-to-video models start **from a first frame**. Starting on a three-panel image goes wrong, so draw one front view of each, 16:9, centred on the same grey outdoor background, using the sheet as the reference (`$K/face-start.txt`, `$K/outfit-start.txt`; set `MV_SHEET_REF` to the sheet). Face: collarbone up, head about 2/3 of the frame height. Outfit: full length, about 85% of the frame height, "NO head, NO neck, NO chin".
 
 Show the user all four stills and get a yes for the videos.
 
