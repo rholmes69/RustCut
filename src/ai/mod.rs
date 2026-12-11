@@ -14,6 +14,7 @@ pub mod listen;
 pub mod local;
 pub mod performance;
 pub mod reshoot;
+pub mod shot_breakdown;
 pub mod music_video;
 pub mod openrouter;
 pub mod references;

@@ -1,6 +1,6 @@
 ---
 name: reshoot
-description: Reshoot a single clip on a RustCut timeline from a new prompt — draw a new still (keeping the storyboard's style, cast and the shot's look), get the user's approval, animate it and swap it in for just that cut, then redo lip-sync if the clip had it. Use when the user wants to redo, regenerate, replace or fix a shot or scene.
+description: Reshoot a single clip on a RustCut timeline from a new prompt — draw a new still (keeping the storyboard's style, cast and the shot's look), get the user's approval, animate it and swap it in for just that cut, then redo lip-sync if the clip had it. It can also break one clip into a shot list of 1–6 s shots (shot by shot, or one continuous multi-shot clip from a single timecoded prompt), with copy buttons for the scene and motion prompts. Use when the user wants to redo, regenerate, replace or fix a shot or scene.
 ---
 
 # Reshoot a clip in RustCut
@@ -22,6 +22,19 @@ Only the chosen cut changes. If its storyboard shot is used for several cuts (co
 7. `save_project`, and report the total cost.
 
 Reshoot files go in `<project folder>/RustCut AI/reshoots/clip-<id>-<n>/`, outside the storyboard folder, so re-assembling the storyboard never removes them.
+
+## Break a clip into shots (in the app)
+Right-click the clip → **🎬 Reshoot this clip (AI)…** → the **🎞 Break into shots** tab. It follows `/ai-video-realism`: most real cuts are 1–3 s, with one longer hero shot.
+1. **Shot length:** pick 1, 2, 3, 4, 5 or 6 s. The clip is split into equal shots of about that length (each 1–6 s, adding up exactly to the clip).
+2. **✍ Write the shot list** (≈ 1¢, the text model in AI settings): a director writes each shot's type (close-up, wide, insert…), the first frame and the motion, sized to the length (1–2 s nearly still, 3–4 s one action, 5–6 s one continuous move). No two shots in a row share a type; screens stay blank.
+3. Edit any shot: the seconds (the last shot takes the rest), the type, the description, the motion. **📋 Copy** next to each scene and motion puts it on the clipboard for another tool.
+4. **Multi-shot prompt:** one prompt for the whole scene, built from the list in the realism order: the opening line, the reference map (`@image1` = each cast member), one timecoded beat per shot (`0-2s: Cut to a close-up of …`), the locks (blank screens, no text) and `No Music.`. Edit it, **📋 Copy** it, or **↻ Rebuild from the shots**.
+5. Choose how to generate:
+   - **Shot by shot** (N stills + N videos): draw the stills (shot 1 keeps the clip's look; later shots use shot 1's still as their reference, so the people and place stay the same), click a thumbnail to redraw one, then **🎬 Animate N shots & replace the clip**. Each shot is generated 1 s longer than it plays (leeway for the edit). The clip is replaced by the shots back to back on the same track, with its transform, filter, look and volume copied.
+   - **One continuous clip** (1 still + 1 video): one video from the multi-shot prompt, with the cuts inside it. Only models whose lengths cover the clip are offered; Seedance does this best, and 10–15 s per run works best.
+6. A refusal stops the run but keeps the shots already done. **Stop** cancels the job.
+
+**Ask before spending:** each button shows its estimate (stills ≈ 7¢ each; video is priced by model and length). The one-shot tab also has **📋 Copy** next to "What the new shot shows" and "Motion".
 
 ## When the MCP server doesn't have `reshoot_clip`
 `rustcut-mcp.exe` predates the tool (it needs a rebuild, which isn't possible while RustCut, SonicLens or a Claude session is running it). Guide the user through the app instead: right-click the clip → **🎬 Reshoot this clip (AI)…** → edit the description and motion → **🎨 Draw new still** → **🎬 Animate & replace this clip**. Tick **Redo the lip-sync performance afterwards** when it appears.
