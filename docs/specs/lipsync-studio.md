@@ -1,6 +1,6 @@
 # Lip-sync Studio: feature spec
 
-**Status:** draft, 2026-11-18
+**Status:** Phases 1 and 2 done (PR #8, merged 2026-11-18); Phase 3 not started. Spec drafted 2026-11-18. See §8.
 **Source:** the Lera AiLab tutorial *"How I Made an AI Music Video with PERFECT Lip Sync"* (YouTube `uf-BlZVnGEQ`, 11:28, March 2026), which shows Dzine's lip-sync tool. It is compared here with what RustCut already does, and with what we learned making the Bond Money v2 music video.
 
 ## 1. Why
@@ -190,14 +190,31 @@ The Studio always shows the estimate before generating, and records the real cos
 - **Microsecond overlaps** move a replaced clip to another track and switch off its transition. → F8 must place it on the same track exactly.
 
 ## 7. Open questions
-1. **Talking-photo engine (F2, P1):** compare 2–3 audio-driven avatar or "image + audio → video" models on fal for quality on singing, the maximum length, the price per second and whether they refuse likenesses. Spend about $3 on a 10 s test of each, using the Aishyla podium still.
-2. **Face selection in Sync lipsync-2:** does the fal endpoint take a face box or a speaker index? If not, use the crop-and-composite method (F3).
+1. **Talking-photo engine (F2, P1), partly answered:**
+   - Phase 2 shipped the talking photo as lipsync-2 on a held still: Fix the mouth on an image clip.
+   - HeyGen Avatar IV, Avatar 6 and Avatar 6 Turbo were added later as an image-plus-audio engine (PR #25, 2026-12-03).
+   - The side-by-side comparison of fal "image + audio → video" models on singing has not been done.
+2. **Face selection in Sync lipsync-2, resolved:** the crop-and-composite method (F3).
+   - `lipsync::crop_rect` pads the chosen face.
+   - The crop is synced.
+   - `lipsync::composite` overlays it back with a soft edge.
 3. **Side profile (T11):** test lipsync-2-pro on a profile shot before promising it in the UI.
 4. **Face detector:** start with the OpenRouter vision model (`reframe.rs`). Later, should we add a local detector (an ONNX model; licence, size, a new dependency) so it's free and works offline?
 
 ## 8. Release plan
-| Phase | Contents |
-|---|---|
-| 1 (P0) | F1 Studio with steps and estimate, F2 (existing methods + Animate + sync + auto-fallback), F3 face detection and manual marking, F4 1080p, F5 audio and TTS reuse, F8 placement and takes, F11 MCP parameters |
-| 2 (P1) | F6 auto-loop and ping-pong, F7 any speed, F9 quality check, Talking photo after the evaluation |
-| 3 (P2) | F10 batch, vocal isolation |
+| Phase | Contents | Status |
+|---|---|---|
+| 1 (P0) | F1 Studio with steps and estimate, F2 (existing methods + Animate + sync + auto-fallback), F3 face detection and manual marking, F4 1080p, F5 audio and TTS reuse, F8 placement and takes, F11 MCP parameters | **Done**, PR #8, 2026-11-18 |
+| 2 (P1) | F6 auto-loop and ping-pong, F7 any speed, F9 quality check, Talking photo after the evaluation | **Done**, PR #8, 2026-11-18 (see the notes below) |
+| 3 (P2) | F10 batch, vocal isolation | Not started |
+
+**Phase 2 notes:**
+- **F6:** loop, ping-pong and hold fills for a voice longer than the shot. A seam check suggests one, with a warning when the next shot is in the way.
+- **F7:** the span is rendered at its timeline speed, so clips at any speed can be lip-synced.
+- **F9:** the free `lipsync_check` (MCP tool and the Studio's Check panel). It gives a rough sync score, the mouth lag with a nudge, a mouth contact sheet, and "Redo from the original with Pro".
+- **Talking photo:** lipsync-2 on a held still. The engine evaluation in open question 1 was skipped, and HeyGen avatars were added afterwards.
+
+**Since Phase 2:**
+- **HeyGen lip-sync** (Avatar IV, Avatar 6, Avatar 6 Turbo), PR #25.
+- **Export a clip's audio and a still** for other tools, with a minimum length for HeyGen, PR #24.
+- **MV_VOCALS:** lyric timing from a vocal stem, PR #32. This is a first step toward vocal isolation: a supplied stem is used, but nothing is separated yet.
