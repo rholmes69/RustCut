@@ -7,7 +7,7 @@ description: Make a 360 video character sheet in RustCut. Draw a three-panel fac
 
 Based on Tao Prompts' "Consistent Characters" method: split the **face** from the **outfit**, make a three-panel sheet of each, then turn each sheet into a **360 turnaround video**. A video shows every angle, where a still can't. Outfits can be swapped without touching the face.
 
-Proven on **Aishyla** (Mistletoe v2 look: sleek high ponytail, crimson velvet gown) for **1.60 USD**: 4 stills about 28¢, a 10 s face 360 for 60¢ and a 12 s outfit 360 for 72¢ (Wan 3.0, 720p, no audio). Folder: `Videos\RustCut AI\Aishyla 360 character sheet\`.
+Proven on **Aishyla** (Mistletoe v2 look: sleek high ponytail, crimson velvet gown) for **1.60 USD**: 4 stills about 28¢, a 10 s face 360 for 60¢ and a 12 s outfit 360 for 72¢ (Wan 3.0, 720p, no audio). Folder: `Videos\RustCut AI\Aishyla 360 character sheet\`. Repeated on **Aidan B.** (burgundy velvet dinner jacket) for the same 1.60 USD, in `Videos\RustCut AI\Aidan B. 360 character sheet\`. His reference sheet wears denim, so the outfit prompts say "Not denim", and the face sheet is bare-shouldered with no clothing in frame.
 
 ```bash
 D="C:/Users/sales/Videos/RustCut AI/<Name> 360 character sheet"
