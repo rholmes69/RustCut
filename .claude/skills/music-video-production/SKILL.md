@@ -1,6 +1,6 @@
 ---
 name: music-video-production
-description: The whole RustCut music-video production, start to finish, for an artist's song (e.g. Aidan B. with Aishyla) - treatment, stills and redraws, animation, story-order re-cut, b-roll, HyperFrames intro and outro cards with the logo, beat-matched transitions, then a matching lyric video, ending with exports and delivery. It starts by asking for the artist name, song title, treatment, lyrics and the audio file (default: Downloads). Use when the user asks for a new music video project "with everything", a lyric video for a finished music video, intro/outro cards with the logo, or asks which step comes next.
+description: The whole RustCut music-video production, start to finish, for an artist's song (e.g. Aidan B. with Aishyla) - 360 character sheets for the leads, treatment written in camera terms, stills and redraws, animation, story-order re-cut, b-roll and surreal shots, editing effects, HyperFrames intro and outro cards with the logo, beat-matched transitions, then a matching lyric video, ending with exports and delivery. It starts by asking for the artist name, song title, treatment, lyrics and the audio file (default: Downloads). Use when the user asks for a new music video project "with everything", a lyric video for a finished music video, intro/outro cards with the logo, or asks which step comes next.
 ---
 
 # Music video production: treatment to lyric video
@@ -51,14 +51,15 @@ Then repeat the five answers back in a short summary with the estimate for stage
 ## The stages
 | # | Stage | How | Cost (measured) |
 |---|---|---|---|
-| 1 | Treatment → `theme.txt` | this skill, below | free |
+| 0b | 360 character sheets for the leads (optional, recommended) | `/character-360`, below | ≈ 1.60 USD per lead, ≈ 80¢ per extra outfit |
+| 1 | Treatment → `theme.txt` | this skill, below, with `/camera-moves` | free |
 | 2 | Lyrics + `prepare` (beats, sections, lyric timing) | `/music-video` steps 2–3 | free |
 | 3 | Plan + stills, contact sheet | `/music-video` steps 7–8 | ≈ 1.60 USD for 22 shots |
 | 4 | Redraws | `/music-video` step 9 | ≈ 7¢ each |
 | 5 | Animate (`produce`) | `/music-video` step 10 | ≈ 13.5¢ per shot |
 | 6 | Story-order re-cut | this skill, below | free |
-| 7 | B-roll | `/broll` | ≈ 20¢ per shot |
-| 8 | Transitions + beat effects | `/transitions` | free |
+| 7 | B-roll | `/broll`, with `/camera-moves` and `/surreal-shots` | ≈ 20¢ per shot |
+| 8 | Transitions + beat effects, then editing effects | `/transitions`, then `/edit-effects` | free (an effect that needs a new shot ≈ 19¢) |
 | 9 | Intro and outro cards with the logo | this skill, below | free |
 | 10 | Lyric video | this skill, below | free |
 | 11 | 1080p exports, delivery | this skill, below | free |
@@ -66,6 +67,14 @@ Then repeat the five answers back in a short summary with the estimate for stage
 Show the user each stage's result and get a go-ahead before the next one. Typical totals: 6–7 USD with 22 shots, a few redraws and 5–6 b-roll shots.
 
 Doing the cards (9) before transitions (8) is fine too; just re-add the outro if a later `produce` wipes it (see Gotchas).
+
+## 0b. 360 character sheets (paid, ask first)
+Once the cast and wardrobe are confirmed, offer `/character-360` for each lead in their main look: a face sheet, a headless outfit sheet, and a 360 turnaround video of each. It locks the look before any still is drawn. Skip it for leads that already have one: Aishyla (Mistletoe v2 ponytail and crimson gown) and Aidan B. (burgundy velvet dinner jacket) are in `Videos\RustCut AI\<Name> 360 character sheet\`. A new outfit needs only a new outfit sheet and outfit 360; reuse the face 360.
+
+How the outputs are used later:
+- **The face sheet as the lead's `MV_CAST` photo.** It has no clothes in it, so nothing leaks into the shot's wardrobe (the old sheets leaked Aidan's denim into 15 Mistletoe shots). Spell the outfit out in each description, from `theme.txt`.
+- **A 360 frame for shots from behind or in profile:** `ffmpeg -ss <t> -i <name>-face-360.mp4 -frames:v 1 <name>-back.png` (t ≈ 2.5 s for the left profile, 5 s for the back, 7.5 s for the right profile), used as that lead's cast photo for that redraw.
+- **Seedance (`reference_shot`, `/lipsync-clips`, `/singing-scene`)** takes images: give it the face sheet and the outfit sheet as `@Image1` and `@Image2`.
 
 ## 1. Treatment → `theme.txt` (free)
 Turn the user's treatment into the pipeline's format (examples: `example-theme-midnight-kiss.txt`, and the YAOOM one in its project folder):
@@ -75,6 +84,7 @@ Turn the user's treatment into the pipeline's format (examples: `example-theme-m
 - **WARDROBE:** a numbered look per act for each lead.
 - **STORY BY SECTION:** one bullet per song section **with times from `prepare`**, naming the lead in each scene (a shot only gets a person's photo when its description names them).
 - **EMOTIONAL BEATS** and "classy and romantic, no explicit content".
+- **CAMERA (from `/camera-moves`):** write the LOOK in real camera terms from its `cinematography-reference.md`: 85mm for faces, the colour temperatures (candlelight ~1900K against ~9000K moonlight), the key-to-fill ratio, one diffusion filter (Black Pro-Mist), and the aspect ratio. Then plan the moves by section: steady and intimate in verses, wider and moving in choruses, one signature move for the climax. Put each move into the story bullets ("a slow arc around them under the mistletoe"); the planner copies it into the shots' `motion`.
 
 **If the "treatment" pasted is actually the lyrics** (it happened on MidNight Kiss), say so, draft a treatment from the lyrics and the song's mood, and get approval before planning.
 
@@ -82,7 +92,9 @@ Turn the user's treatment into the pipeline's format (examples: `example-theme-m
 
 ## 3–5. Stills, redraws, animation
 Follow `/music-video`. Lessons from these two videos:
-- **Wardrobe leaks from the character sheet** (the sheet's denim or mesh shows up). Redraw with the outfit spelled out and "not denim / not mesh".
+- **Write shots the `/camera-moves` way:** each description has a shot size, lens and camera height, and each motion has one move at a speed that suits the BPM. Keep a lead at a medium close-up or closer when the face or lip-sync matters; no fast moves (whips, rolls, FPV) on faces. Check the motion prompts before animating, since a wrong move is paid for twice.
+- **Wardrobe leaks from the character sheet** (the sheet's denim or mesh shows up). Prevent it with the 360 face sheet as the cast photo (step 0b). To fix it, redraw with the outfit spelled out and "not denim / not mesh".
+- **A lead from behind or in profile looks wrong:** redraw with the matching 360 frame as the cast photo (step 0b).
 - A **face that drifts** or is too small: `/face-fix`. A prop change (cologne → perfume): redraw that shot's description and fix the lyric text too.
 - Redraws save `shot-NN-2.png` and clear that shot's `video`; `produce` then animates only the shots with no video and reuses the rest.
 
@@ -91,6 +103,17 @@ Follow `/music-video`. Lessons from these two videos:
 1. `python -I .claude/skills/broll/broll.py list "$SB"` shows each slot's time, section, lyric and shot.
 2. Rewrite `slots[].shot` (0-based) with node so the story runs in the order of `theme.txt`: each scene in its section, the reveal on its lyric, the ending last. **No shot twice in a row**; a repeat is fine in a later chorus.
 3. Back up `<Title>.before-recut.rcproj`, run `produce` again (free: every video is reused). Sample frames to check.
+
+## 7–8. B-roll, surreal shots and editing effects
+- **B-roll (`/broll`):** take the gimbal and drone moves from `/camera-moves` (underslung glide, orbit, pass-through, super zoom).
+- **Surreal shots (`/surreal-shots`):** one or two for the bridge, a memory or a dream: floating, a window or door that opens onto another place, double exposure. Name the lead and keep the face large so the likeness holds.
+- **Editing effects (`/edit-effects`), after `/transitions`:** speed ramps, a freeze or bullet-time on the climax, echo trails, light flashes and strobes on the beat, using RustCut tools or the FFmpeg recipes in that skill. Mistletoe got five, at 1.41 USD for both versions:
+  - a super-zoom opener;
+  - a terrace-to-inside pass-through in place of a dip to black;
+  - echo trails with a fireworks double exposure;
+  - a floating dance on "take flight";
+  - a slow push-in on the kiss.
+- **Back up** (`<Title>.before-<effects>.rcproj`), re-export, and sample the frames at each new moment.
 
 ## 9. Intro and outro cards with the logo (free, HyperFrames)
 Templates are in `$K/cards/intro` (5.8 s, transparent, logo + "presents", then artist and title over the opening shot) and `$K/cards/outro` (10 s end card: title, artist, credit, then the logo).
