@@ -1,0 +1,1 @@
+{"name":"rustcut-motion-tools","private":true,"version":"0.0.0","type":"module","dependencies":{"@motion-canvas/2d":"^3.17.2","@motion-canvas/core":"^3.17.2","@motion-canvas/ffmpeg":"^3.17.2","@motion-canvas/ui":"^3.17.2","@motion-canvas/vite-plugin":"^3.17.2","proton-engine":"^7.1.5","three":"^0.187.0","vite":"^5.4.21"}}
