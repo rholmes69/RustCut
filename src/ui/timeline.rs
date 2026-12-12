@@ -59,6 +59,7 @@ enum ClipMenu {
     ExportAudio,
     ExportFrame(crate::clip_export::FrameMode),
     ExportBoth,
+    AddToLibrary,
 }
 
 fn track_height(kind: TrackKind) -> f32 {
@@ -566,6 +567,15 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
                         pick(ClipMenu::Freeze);
                         ui.close_menu();
                     }
+                    if video
+                        && ui
+                            .add_enabled(!clip_export_busy, Button::new("➕  Add to media library"))
+                            .on_hover_text("Saves this clip's footage (its trimmed part, at its speed, without titles or effects) as a new video in the media library")
+                            .clicked()
+                    {
+                        pick(ClipMenu::AddToLibrary);
+                        ui.close_menu();
+                    }
                     if video {
                         if ui.add_enabled(!retime_busy, Button::new("⏪  Reverse clip")).on_hover_text("Renders a reversed copy and swaps it in (Ctrl+Z to undo)").clicked() {
                             pick(ClipMenu::Reverse);
@@ -860,6 +870,7 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
             ClipMenu::ExportAudio => crate::ui::clip_export::export_audio(app, &ctx, id),
             ClipMenu::ExportFrame(mode) => crate::ui::clip_export::export_frame(app, &ctx, id, mode),
             ClipMenu::ExportBoth => crate::ui::clip_export::export_both(app, &ctx, id),
+            ClipMenu::AddToLibrary => crate::ui::clip_export::add_to_library(app, &ctx, id),
             ClipMenu::Plate => crate::ui::image_gen::start(app, &ctx, crate::ai::image_gen::Job::Plate { clip: id }),
         }
     }
