@@ -267,6 +267,96 @@ fn still(src: &Path, at: Option<f64>, out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// What to cut from a video clip's source: where to start, how many source seconds,
+/// and the speed filters (empty at 1×).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Segment {
+    pub from: f64,
+    pub source_seconds: f64,
+    pub video_filter: Option<String>,
+    pub audio_filter: Option<String>,
+}
+
+/// The clip's span of its source at its speed, clamped to the media's length.
+pub fn segment(clip: &Clip, media_duration: f64) -> Segment {
+    let speed = if clip.speed > 0.0 { clip.speed } else { 1.0 };
+    let from = clip.source_in.max(0.0);
+    let mut source_seconds = clip.duration * speed;
+    if media_duration > 0.0 {
+        source_seconds = source_seconds.min((media_duration - from).max(MIN_CLIP_LEN));
+    }
+    let at_1x = (speed - 1.0).abs() < 1e-6;
+    Segment {
+        from,
+        source_seconds,
+        video_filter: (!at_1x).then(|| format!("setpts=(PTS-STARTPTS)/{speed:.6}")),
+        audio_filter: (!at_1x).then(|| atempo_chain(speed)),
+    }
+}
+
+/// `atempo` only takes 0.5–2.0 per stage, so chain stages for other speeds.
+fn atempo_chain(speed: f64) -> String {
+    let mut left = speed;
+    let mut parts = Vec::new();
+    while left > 2.0 {
+        parts.push("atempo=2.0".to_string());
+        left /= 2.0;
+    }
+    while left < 0.5 {
+        parts.push("atempo=0.5".to_string());
+        left /= 0.5;
+    }
+    parts.push(format!("atempo={left:.6}"));
+    parts.join(",")
+}
+
+/// Saves a video clip's own footage (its trimmed span of the source, at the clip's
+/// speed, without titles or effects) as a new MP4, to add to the media library.
+pub fn export_segment(project: &Project, clip_id: Id, out: &Path) -> Result<()> {
+    let c = project
+        .clip(clip_id)
+        .ok_or_else(|| anyhow!("that clip no longer exists"))?;
+    let m = c
+        .media_id()
+        .and_then(|m| project.media(m))
+        .filter(|m| m.kind == MediaKind::Video)
+        .ok_or_else(|| anyhow!("pick a video clip"))?;
+    let seg = segment(c, m.duration);
+    let mut cmd = ffmpeg::command(&ffmpeg::ffmpeg_bin());
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args(["-ss", &format!("{:.4}", seg.from)])
+        .args(["-t", &format!("{:.4}", seg.source_seconds)])
+        .arg("-i")
+        .arg(&m.path);
+    if let Some(vf) = &seg.video_filter {
+        cmd.args(["-vf", vf]);
+    }
+    cmd.args(["-map", "0:v:0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]);
+    if m.has_audio {
+        cmd.args(["-map", "0:a:0?"]);
+        if let Some(af) = &seg.audio_filter {
+            cmd.args(["-af", af]);
+        }
+        cmd.args(["-c:a", "aac", "-b:a", "192k"]);
+    } else {
+        cmd.arg("-an");
+    }
+    let o = cmd
+        .args(["-movflags", "+faststart"])
+        .arg(out)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .context("could not start ffmpeg")?;
+    if !o.status.success() || !out.is_file() {
+        bail!(
+            "FFmpeg could not save the clip: {}",
+            String::from_utf8_lossy(&o.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
 /// A file-name stem like "Post LA Remix 1m02.5-1m08.0" for the clip's exports.
 pub fn file_stem(project_name: &str, clip: &Clip) -> String {
     let ts = |t: f64| format!("{}m{:04.1}", (t / 60.0).floor() as u32, t % 60.0);
@@ -314,6 +404,59 @@ mod tests {
         let aid = ac.id;
         p.place_clip(ac, None);
         (p, vid, aid)
+    }
+
+    #[test]
+    fn segment_takes_the_clip_span_at_its_speed() {
+        let (p, vid, _) = project();
+        let c = p.clip(vid).unwrap().clone();
+        let s = segment(&c, 20.0);
+        assert_eq!((s.from, s.source_seconds), (1.0, 3.0));
+        assert!(s.video_filter.is_none() && s.audio_filter.is_none());
+
+        let mut fast = c.clone();
+        fast.speed = 2.5;
+        let s = segment(&fast, 20.0);
+        assert!((s.source_seconds - 7.5).abs() < 1e-9);
+        assert_eq!(s.video_filter.as_deref(), Some("setpts=(PTS-STARTPTS)/2.500000"));
+        assert_eq!(s.audio_filter.as_deref(), Some("atempo=2.0,atempo=1.250000"));
+
+        let mut slow = c.clone();
+        slow.speed = 0.25;
+        assert_eq!(segment(&slow, 20.0).audio_filter.as_deref(), Some("atempo=0.5,atempo=0.500000"));
+
+        // Never reads past the end of the source.
+        let mut late = c;
+        late.source_in = 18.5;
+        assert!((segment(&late, 20.0).source_seconds - 1.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn export_segment_writes_the_clip_at_its_speed() {
+        let dir = ffmpeg::work_dir("segment-test").unwrap();
+        let src = dir.join("src.mp4");
+        let made = ffmpeg::command(&ffmpeg::ffmpeg_bin())
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=24:duration=10", "-f", "lavfi", "-i", "sine=frequency=440:duration=10", "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+            .arg(&src)
+            .status();
+        if !made.is_ok_and(|s| s.success()) {
+            eprintln!("ffmpeg not available; skipping");
+            return;
+        }
+        let mut p = Project::default();
+        let m = media(&mut p, src, MediaKind::Video, 10.0, true);
+        let mut c = p.new_media_clip(m, 0.0).unwrap();
+        c.source_in = 2.0;
+        c.speed = 2.0;
+        c.duration = 2.0; // 4 s of source played in 2 s
+        let id = c.id;
+        p.place_clip(c, None);
+        let out = dir.join("out.mp4");
+        export_segment(&p, id, &out).unwrap();
+        let info = ffmpeg::probe(&out).unwrap();
+        assert!((info.duration - 2.0).abs() < 0.15, "duration {}", info.duration);
+        assert!(info.has_audio);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 pub struct ClipExportUi {
     job: Option<Task<String>>,
+    /// Saving a clip's footage as a new file for the media library.
+    library_job: Option<Task<PathBuf>>,
     /// The audio lasts at least this long (0 = the clip's own length). HeyGen needs 10 s.
     pub min_seconds: f64,
 }
@@ -19,6 +21,7 @@ impl Default for ClipExportUi {
     fn default() -> Self {
         Self {
             job: None,
+            library_job: None,
             min_seconds: clip_export::HEYGEN_MIN_SECONDS,
         }
     }
@@ -26,7 +29,7 @@ impl Default for ClipExportUi {
 
 impl ClipExportUi {
     pub fn busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.library_job.is_some()
     }
 }
 
@@ -198,7 +201,60 @@ pub fn export_both(app: &mut EditorApp, ctx: &Context, id: Id) {
     });
 }
 
+/// Right-click → Add to media library: saves the clip's own footage (its trimmed span,
+/// at its speed) as a new MP4 in "<project folder>/RustCut AI/clips/" and imports it.
+pub fn add_to_library(app: &mut EditorApp, ctx: &Context, id: Id) {
+    if app.clip_export.busy() {
+        return app.notify_error("Another clip export is still running");
+    }
+    let Some(stem) = stem(app, id) else { return };
+    let media_dir = app
+        .project
+        .clip(id)
+        .and_then(|c| c.media_id())
+        .and_then(|m| app.project.media(m))
+        .and_then(|m| m.path.parent().map(Path::to_path_buf));
+    let base = app
+        .project_path
+        .as_ref()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .or(media_dir)
+        .unwrap_or_else(|| start_dir(app));
+    let dir = base.join("RustCut AI").join("clips");
+    let project = app.project.clone();
+    app.notify("Adding the clip to the media library…");
+    app.clip_export.library_job = Some(Task::spawn(ctx.clone(), move |_, _| {
+        std::fs::create_dir_all(&dir)?;
+        let out = unique_path(&dir, &stem, "mp4");
+        clip_export::export_segment(&project, id, &out)?;
+        Ok(Some(out))
+    }));
+}
+
+/// "<stem>.mp4", or "<stem> (2).mp4" and so on if that exists.
+fn unique_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    let mut p = dir.join(format!("{stem}.{ext}"));
+    let mut n = 2;
+    while p.exists() {
+        p = dir.join(format!("{stem} ({n}).{ext}"));
+        n += 1;
+    }
+    p
+}
+
 pub fn poll(app: &mut EditorApp) {
+    if let Some(state) = app.clip_export.library_job.as_ref().and_then(|j| j.take_finished()) {
+        app.clip_export.library_job = None;
+        match state {
+            TaskState::Done(path) => {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                app.import_paths(vec![path]);
+                app.notify(format!("Added \"{name}\" to the media library"));
+            }
+            TaskState::Failed(e) => app.notify_error(format!("Add to media library: {e}")),
+            _ => {}
+        }
+    }
     let Some(state) = app.clip_export.job.as_ref().and_then(|j| j.take_finished()) else {
         return;
     };
