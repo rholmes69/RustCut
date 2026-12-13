@@ -52,7 +52,7 @@ Then repeat the five answers back in a short summary with the estimate for stage
 | # | Stage | How | Cost (measured) |
 |---|---|---|---|
 | 0b | 360 character sheets for the leads (optional, recommended) | `/character-360`, below | ≈ 1.60 USD per lead, ≈ 80¢ per extra outfit |
-| 1 | Treatment → `theme.txt` | this skill, below, with `/camera-moves` | free |
+| 1 | Treatment → `theme.txt` | `/music-video-treatment` (and this skill, below), with `/camera-moves` | free |
 | 2 | Lyrics + `prepare` (beats, sections, lyric timing) | `/music-video` steps 2–3 | free |
 | 3 | Plan + stills, contact sheet | `/music-video` steps 7–8 | ≈ 1.60 USD for 22 shots |
 | 4 | Redraws | `/music-video` step 9 | ≈ 7¢ each |
@@ -77,6 +77,8 @@ How the outputs are used later:
 - **Seedance (`reference_shot`, `/lipsync-clips`, `/singing-scene`)** takes images: give it the face sheet and the outfit sheet as `@Image1` and `@Image2`.
 
 ## 1. Treatment → `theme.txt` (free)
+**Use `/music-video-treatment`**: it writes the treatment (from the lyrics, genre, artist, cast and an optional director's concept, or a Suno link) as `treatment.md` for the user and `theme.txt` in the format below.
+
 Turn the user's treatment into the pipeline's format (examples: `example-theme-midnight-kiss.txt`, and the YAOOM one in its project folder):
 - **Title line:** artist, title, genre, the one-sentence story.
 - **LOOK:** lens and aspect (compose for a 2.39:1 crop: action in the centre band), palette, light, haze. Always: phones glow softly with **no readable text, letters or logos**; neon is abstract shapes.
