@@ -42,7 +42,8 @@ This writes, in `$D`:
 | `lyrics.txt` | cleaned for RustCut: headers normalised (`(Verse1)` → `[Verse 1]`, `[whisper intro]` → `[Intro]`, `(Pre-chorus)` → `[Pre-Chorus]`), cue-only lines (`[anthemic] [echo]`) and inline `[cues]` removed |
 
 It prints the title, artist, length, tags and the sections found. Show the user and check:
-- Lines wholly in brackets or parentheses are removed as cues. If the song has sung backing vocals written like that (`(run, run)`), put them back from `lyrics-raw.txt`.
+- On Suno, `[square brackets]` are instructions to the model (removed) and `(parentheses)` are sung backing vocals and ad-libs (kept). A spoken note in parentheses like `(whispered)` is kept too: delete it by hand if it isn't sung.
+- Suno stores long lyrics in a separate block of the page; `suno.py` follows it. If `lyrics.txt` holds only something like `$ad`, the page format changed: fix `resolve` in `suno.py`.
 - A song with no lyrics (instrumental) gives an empty `lyrics.txt`.
 - "No data for song": the link is private (only the owner, signed in, can see it) or wrong. Lyrics from a private song can be copied from Suno's page in Chrome instead (step 2) and pasted into `lyrics.txt`.
 

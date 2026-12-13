@@ -4,7 +4,7 @@
 
 Writes <out-dir>/suno-song.json (title, artist, tags, model, duration, cover URL,
 lyrics), lyrics-raw.txt (exactly as on Suno) and lyrics.txt (cleaned for RustCut:
-[Section] headers kept, performance cues like [anthemic] or (whispered) removed).
+[Section] headers kept, [cues] like [anthemic] removed; (parentheses) are sung, so kept).
 Prints a short summary. Reads only the public page; it never fetches audio.
 """
 import json
@@ -28,6 +28,20 @@ def page_text(html):
         except ValueError:
             pass
     return "".join(out)
+
+
+def resolve(text, value):
+    """Long strings are stored as a reference ("$ad") to a text row "ad:T<hex bytes>,<text>"."""
+    if not isinstance(value, str):
+        return value
+    m = re.fullmatch(r"\$([0-9a-f]+)", value)
+    if not m:
+        return value
+    row = re.search(r"(?:^|\n)" + m.group(1) + r":T([0-9a-f]+),", text)
+    if not row:
+        return value
+    size = int(row.group(1), 16)  # length in UTF-8 bytes
+    return text[row.end():].encode("utf-8")[:size].decode("utf-8", errors="replace")
 
 
 def find_song(text, song_id):
@@ -93,8 +107,8 @@ def clean_lyrics(raw):
                 lines.append("")
             lines.append(f"[{sec}]")
             continue
-        if re.fullmatch(r"(\s*[\[(][^\])]*[\])]\s*)+", s):
-            continue  # a line of cues only: [anthemic] [echo], (whispered)
+        if re.fullmatch(r"(\s*\[[^\]]*\]\s*)+", s):
+            continue  # a line of Suno cues only: [anthemic] [echo]. (Parentheses are sung.)
         s = re.sub(r"\[[^\]]*\]", "", s)  # inline [cues]
         s = re.sub(r"\s{2,}", " ", s).strip()
         if s:
@@ -108,10 +122,12 @@ def clean_lyrics(raw):
 
 def info(page, song_id, out_dir):
     html = open(page, encoding="utf-8", errors="replace").read()
-    song = find_song(page_text(html), song_id)
+    text = page_text(html)
+    song = find_song(text, song_id)
     if song is None:
         sys.exit(f"No data for song {song_id} in {page}. Is the link private, or the id wrong?")
-    meta = song.get("metadata") or {}
+    song = {k: resolve(text, v) for k, v in song.items()}
+    meta = {k: resolve(text, v) for k, v in (song.get("metadata") or {}).items()}
     raw = meta.get("prompt") or ""
     details = {
         "id": song_id,
