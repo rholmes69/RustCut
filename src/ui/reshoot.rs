@@ -454,7 +454,9 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                         app.notify("Scene prompt copied");
                     }
                 });
-                ui.add(TextEdit::multiline(&mut app.reshoot.description).desired_rows(4).desired_width(440.0).hint_text("e.g. Close-up of Aishyla singing in the pouring rain, neon reflections on her wet face"));
+                egui::ScrollArea::vertical().max_height(160.0).id_salt("reshoot-description").auto_shrink([false, true]).show(ui, |ui| {
+                    ui.add(TextEdit::multiline(&mut app.reshoot.description).desired_rows(4).desired_width(430.0).hint_text("e.g. Close-up of Aishyla singing in the pouring rain, neon reflections on her wet face"));
+                });
                 ui.horizontal(|ui| {
                     ui.label("Motion");
                     if copy_button(ui, &app.reshoot.motion, "motion prompt") {
@@ -696,9 +698,11 @@ fn breakdown_ui(ui: &mut Ui, app: &mut EditorApp, total: f64, is_busy: bool) {
         }
     });
     ui.add_enabled_ui(!is_busy, |ui| {
-        if ui.add(TextEdit::multiline(&mut app.reshoot.bd.multishot).desired_rows(5).desired_width(500.0).font(egui::TextStyle::Monospace)).changed() {
-            app.reshoot.bd.multishot_edited = true;
-        }
+        egui::ScrollArea::vertical().max_height(180.0).id_salt("reshoot-multishot").auto_shrink([false, true]).show(ui, |ui| {
+            if ui.add(TextEdit::multiline(&mut app.reshoot.bd.multishot).desired_rows(5).desired_width(490.0).font(egui::TextStyle::Monospace)).changed() {
+                app.reshoot.bd.multishot_edited = true;
+            }
+        });
     });
 
     // Progress of a running job.
