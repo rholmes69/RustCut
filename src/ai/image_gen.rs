@@ -298,8 +298,9 @@ impl StillKind {
 /// One image to make.
 #[derive(Clone, Debug)]
 pub enum Job {
-    /// A thumbnail from the composited frame at `time`.
-    Thumbnail { time: f64, headline: String, style: ThumbStyle, extra: String },
+    /// A thumbnail from the composited frame at `time`. `aspect` asks for a shape
+    /// (e.g. `(9, 16)` for a story cover); `None` = 16:9, or the canvas when vertical.
+    Thumbnail { time: f64, headline: String, style: ThumbStyle, extra: String, aspect: Option<(u32, u32)> },
     /// A title card, lower-third backdrop or sticker from a prompt.
     Still { kind: StillKind, prompt: String },
     /// A canvas-shaped background plate outpainted from a clip's middle frame.
@@ -332,10 +333,14 @@ pub fn build_request(project: &Project, job: &Job, model: &str, models: &[ImageM
     let find = |id: &str| models.iter().find(|m| m.id == id).cloned();
     let mut chosen = find(model);
     let (prompt, aspect_of, transparent, references, stem) = match job {
-        Job::Thumbnail { time, headline, style, extra } => {
+        Job::Thumbnail { time, headline, style, extra, aspect } => {
             let png = crate::export::render_frame_png(project, *time, 720)?;
             // YouTube thumbnails are 16:9; a vertical project gets a vertical one.
-            let shape = if cw >= ch { (16.0, 9.0) } else { (cw, ch) };
+            let shape = match aspect {
+                Some((w, h)) if *w > 0 && *h > 0 => (*w as f64, *h as f64),
+                _ if cw >= ch => (16.0, 9.0),
+                _ => (cw, ch),
+            };
             let stem = format!("thumbnail-{}", super::video_gen::slug(if headline.trim().is_empty() { "frame" } else { headline }));
             (thumbnail_prompt(headline, *style, extra), shape, false, vec![(png, "image/png")], stem)
         }

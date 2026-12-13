@@ -16,6 +16,13 @@ pub struct Font {
     bold: Option<&'static [u8]>,
 }
 
+impl Font {
+    /// Whether the font has a bold cut (others ignore the Bold switch).
+    pub fn has_bold(&self) -> bool {
+        self.bold.is_some()
+    }
+}
+
 macro_rules! font {
     ($id:literal, $name:literal, $cursive:literal) => {
         Font { id: $id, name: $name, cursive: $cursive, regular: include_bytes!(concat!("../../assets/fonts/", $id, ".ttf")), bold: None }

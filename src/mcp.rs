@@ -191,6 +191,9 @@ impl<W: Write> Server<W> {
             "set_price" => self.set_price(a),
             "generate_thumbnail" => self.generate_thumbnail(a, progress),
             "generate_still" => self.generate_still(a, progress),
+            "social_assets" => self.social_assets(a, progress),
+            "social_copy" => self.social_copy(a, progress),
+            "pick_frames" => self.pick_frames(a, progress),
             "background_fill" => self.background_fill(a, progress),
             "storyboard_plan" => self.storyboard_plan(a, progress),
             "storyboard_update_shot" => self.storyboard_update_shot(a, progress),
@@ -1305,6 +1308,7 @@ impl<W: Write> Server<W> {
             headline: opt_str(a, "headline")?.unwrap_or("").to_string(),
             style,
             extra: opt_str(a, "prompt")?.unwrap_or("").to_string(),
+            aspect: None,
         };
         let out = self.run_image(a, job, progress)?;
         self.project.thumbnail = Some(out.path.clone());
@@ -1314,6 +1318,151 @@ impl<W: Write> Server<W> {
             "model": out.model,
             "cost_usd": out.cost,
             "hint": "Saved as the project's thumbnail; export_video copies it next to the video as <name>-thumbnail.png.",
+        })))
+    }
+
+    /// "local" (Ollama, free) or "cloud", from `engine` or RustCut's setting.
+    fn social_engine_choice(a: &Value, settings: &crate::ai::openrouter::AiSettings) -> Result<String> {
+        match opt_str(a, "engine")? {
+            Some(e) if e.eq_ignore_ascii_case("local") || e.eq_ignore_ascii_case("ollama") => Ok("local".into()),
+            Some(e) if e.eq_ignore_ascii_case("cloud") => Ok("cloud".into()),
+            Some(e) => bail!("engine must be local or cloud, not `{e}`"),
+            None => Ok(if settings.social_engine == "cloud" { "cloud".into() } else { "local".into() }),
+        }
+    }
+
+    fn social_design(&self, a: &Value) -> Result<crate::ai::social_assets::Design> {
+        use crate::ai::social_assets::{Bg, Design, Template};
+        let mut d = Design::default();
+        let brand = opt_bool(a, "brand")?.unwrap_or(true);
+        if brand {
+            if let Ok(kit) = Self::load_brand_kit(&json!({})) {
+                d.apply_brand(&kit);
+            }
+        }
+        let s = |k: &str| -> Result<Option<String>> { Ok(opt_str(a, k)?.map(|v| v.trim().to_string())) };
+        if let Some(v) = s("headline")? { d.headline = v; }
+        if let Some(v) = s("subline")? { d.subline = v; }
+        if let Some(v) = s("badge")? { d.badge = v; }
+        if let Some(v) = s("name")? { d.name = v; }
+        if let Some(v) = s("handle")? { d.handle = v; }
+        if let Some(v) = s("template")? {
+            d.template = if v.eq_ignore_ascii_case("auto") { None } else { Some(Template::parse(&v).ok_or_else(|| anyhow!("template must be auto, bold, clean or promo"))?) };
+        }
+        for (k, slot) in [("font", &mut d.font), ("body_font", &mut d.body_font)] {
+            if let Some(v) = opt_str(a, k)? {
+                *slot = crate::render::text::parse_font(v).filter(|f| !f.is_empty()).ok_or_else(|| anyhow!("unknown {k} `{v}`"))?.to_string();
+            }
+        }
+        if let Some(v) = opt_str(a, "accent")? {
+            d.accent = crate::brand_kit::parse_hex(v).ok_or_else(|| anyhow!("accent must be a #RRGGBB colour"))?;
+        }
+        if let Some(v) = opt_str(a, "logo")? {
+            d.logo = if v.trim().is_empty() { None } else { Some(PathBuf::from(v)) };
+        }
+        d.background = if let Some(img) = opt_str(a, "image")? {
+            Bg::Image(PathBuf::from(img))
+        } else if opt_bool(a, "gradient")?.unwrap_or(false) {
+            Bg::Gradient
+        } else {
+            Bg::Frame(opt_f64(a, "time")?.unwrap_or(0.0).clamp(0.0, self.project.duration().max(0.0)))
+        };
+        Ok(d)
+    }
+
+    fn social_assets(&mut self, a: &Value, progress: Option<Value>) -> Result<Vec<Value>> {
+        use crate::ai::social_assets as sa;
+        let names: Vec<String> = match a.get("assets") {
+            None | Some(Value::Null) => vec!["thumbnails".into()],
+            Some(Value::String(s)) => vec![s.clone()],
+            Some(Value::Array(v)) => v.iter().map(|x| x.as_str().map(str::to_string).ok_or_else(|| anyhow!("assets must be strings"))).collect::<Result<_>>()?,
+            Some(_) => bail!("assets must be a list of preset ids, platforms or groups"),
+        };
+        let presets = sa::expand(&names)?;
+        let mut design = self.social_design(a)?;
+        let ai_background = opt_bool(a, "ai_background")?.unwrap_or(false);
+        if opt_bool(a, "dry_run")?.unwrap_or(false) {
+            let logo_aspect = design.logo.as_deref().filter(|p| p.exists()).and_then(sa::image_aspect);
+            let dir = sa::output_dir(self.path.as_deref(), &self.project.name);
+            let plan: Vec<Value> = presets
+                .iter()
+                .map(|p| {
+                    let l = sa::layout(&design, p, logo_aspect);
+                    json!({ "id": p.id, "platform": p.platform, "label": p.label, "size": [p.w, p.h],
+                        "template": sa::Template::for_preset(design.template, p).label(),
+                        "lines": l.texts.iter().map(|t| &t.text).collect::<Vec<_>>(), "warnings": l.warnings })
+                })
+                .collect();
+            return Ok(text_json(&json!({
+                "dry_run": true, "folder": dir, "assets": plan,
+                "estimated_usd": if ai_background { 0.07 } else { 0.0 },
+                "hint": if ai_background { "ai_background is BILLED (≈ 7–14¢, one picture cropped to every size); composing is free." } else { "Free: composed locally with FFmpeg." },
+            })));
+        }
+        let mut cost = 0.0;
+        if ai_background {
+            use crate::ai::image_gen::{Job, ThumbStyle};
+            let time = match design.background {
+                sa::Bg::Frame(t) => t,
+                _ => 0.0,
+            };
+            let aspect = if presets.iter().any(|p| p.w > p.h) { (16, 9) } else { (9, 16) };
+            let job = Job::Thumbnail { time, headline: String::new(), style: ThumbStyle::Dramatic, extra: opt_str(a, "prompt")?.unwrap_or("").to_string(), aspect: Some(aspect) };
+            let out = self.run_image(a, job, progress.clone())?;
+            cost += out.cost.unwrap_or(0.0);
+            design.background = sa::Bg::Image(out.path);
+        }
+        let dir = sa::output_dir(self.path.as_deref(), &self.project.name);
+        let project = self.project.clone();
+        let made = {
+            let mut notify = progress_notifier(&mut self.out, progress);
+            sa::compose_all(&project, &design, &presets, &dir, &mut notify)?
+        };
+        if opt_bool(a, "set_thumbnail")?.unwrap_or(false) {
+            if let Some(c) = made.iter().find(|c| c.id == "youtube-thumbnail") {
+                self.project.thumbnail = Some(c.path.clone());
+            }
+        }
+        Ok(text_json(&json!({
+            "folder": dir,
+            "assets": made.iter().map(|c| json!({ "id": c.id, "platform": c.platform, "file": c.path, "size": [c.w, c.h], "kb": c.bytes / 1024, "warnings": c.warnings })).collect::<Vec<_>>(),
+            "cost_usd": cost,
+            "hint": "Look at each file (Read it) and check the headline reads at phone size. set_thumbnail=true makes youtube-thumbnail.jpg the project's thumbnail.",
+        })))
+    }
+
+    fn social_copy(&mut self, a: &Value, progress: Option<Value>) -> Result<Vec<Value>> {
+        use crate::ai::social_copy::{self as sc, Brief, Engine};
+        let mut settings = crate::ai::openrouter::AiSettings::load();
+        let which = Self::social_engine_choice(a, &settings)?;
+        if let Some(m) = opt_str(a, "model")? {
+            if which == "cloud" { settings.edit_model = m.to_string() } else { settings.local_model = m.to_string() }
+        }
+        let engine = Engine::for_text(&settings, &which);
+        let design = self.social_design(&json!({ "brand": opt_bool(a, "brand")?.unwrap_or(true) }))?;
+        let brief = Brief::from_project(&self.project, opt_str(a, "notes")?.unwrap_or(""), &design.name, &design.handle, opt_str(a, "headline")?.unwrap_or(""));
+        let mut notify = progress_notifier(&mut self.out, progress);
+        notify(0.1, &format!("Writing with {}…", engine.label()));
+        let copy = sc::write_copy(&engine, &brief)?;
+        let file = sc::save_copy(&crate::ai::social_assets::output_dir(self.path.as_deref(), &self.project.name), &copy)?;
+        Ok(text_json(&json!({ "engine": engine.label(), "copy": copy, "file": file, "cost_usd": copy.cost })))
+    }
+
+    fn pick_frames(&mut self, a: &Value, progress: Option<Value>) -> Result<Vec<Value>> {
+        use crate::ai::social_copy::{self as sc, Engine};
+        let settings = crate::ai::openrouter::AiSettings::load();
+        let which = Self::social_engine_choice(a, &settings)?;
+        let count = opt_f64(a, "count")?.unwrap_or(3.0).clamp(1.0, 12.0) as usize;
+        let engine = Engine::for_vision(&settings, &which);
+        let project = self.project.clone();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let mut notify = progress_notifier(&mut self.out, progress);
+        let (frames, usd) = sc::pick_frames(&project, engine.as_ref(), count, &cancel, &mut notify)?.unwrap_or_default();
+        Ok(text_json(&json!({
+            "vision_model": engine.as_ref().map(|e| match e { Engine::Local { model, .. } | Engine::Cloud { model } => model.clone() }),
+            "frames": frames,
+            "cost_usd": usd,
+            "hint": if engine.is_none() { "No vision model in Ollama: these are unscored clip middles. Install one with `ollama pull qwen3-vl:8b`, or pass engine=cloud." } else { "Use the best time as social_assets `time`; render_frame shows it." },
         })))
     }
 
@@ -3186,6 +3335,39 @@ fn tool_definitions() -> Vec<Value> {
             "prompt": string("Extra direction, e.g. 'add a red arrow pointing at the cake'"),
             "model": string("Image model id that accepts reference images (default: RustCut's AI setting)"),
         }), &[], json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })),
+        tool("social_assets", "Social assets (thumbnails, covers, banners)", "Composes thumbnails, covers, story/promo cards, banners and profile pictures for YouTube, TikTok, Instagram, Facebook and X at each platform's exact size, with text kept in each platform's safe area. FREE: a frame of the edit (or an image, or the brand gradient) plus the headline, subline, badge and logo drawn locally in bundled fonts; the brand kit's colours, fonts, logo and handle apply by default. Only ai_background=true is BILLED (≈ 7–14¢). Files go to 'RustCut AI/social/<project>/'.", json!({
+            "assets": { "type": "array", "items": { "type": "string" }, "description": "Preset ids (youtube-thumbnail, youtube-shorts, youtube-banner, youtube-profile, tiktok-cover, instagram-feed, instagram-square, instagram-story, instagram-profile, facebook-post, facebook-cover, facebook-story, x-post), platforms (youtube, tiktok, instagram, facebook, x) or groups (all, thumbnails, stories, banners). Default: thumbnails" },
+            "headline": string("2–4 words, spelled exactly"),
+            "subline": string("Smaller line under the headline"),
+            "badge": string("Short tag, e.g. NEW MUSIC or PREMIERES FRI 8 PM"),
+            "name": string("Name for banners and profile initials (default: the brand kit's)"),
+            "handle": string("@handle for banners and promo cards (default: the brand kit's)"),
+            "template": { "type": "string", "enum": ["auto", "bold", "clean", "promo"], "description": "Layout for thumbnails, covers, posts and stories (banners and profiles use their own). Default auto: bold, promo for stories" },
+            "time": num("Timeline time of the background frame (default 0); see pick_frames"),
+            "image": string("Background image path instead of a frame"),
+            "gradient": boolean("Use the brand colours as a gradient background"),
+            "brand": boolean("Apply the brand kit (default true)"),
+            "logo": string("Logo image path ('' = none; default: the brand kit's)"),
+            "accent": string("Accent colour #RRGGBB"),
+            "font": string("Headline font id (default anton)"),
+            "body_font": string("Subline/badge font id (default montserrat)"),
+            "set_thumbnail": boolean("Make youtube-thumbnail.jpg the project's thumbnail"),
+            "ai_background": boolean("BILLED: redraw the frame as a dramatic text-free picture with the image model first"),
+            "prompt": string("Direction for ai_background"),
+            "model": string("Image model for ai_background"),
+            "dry_run": boolean("Only report the layout, line breaks and warnings"),
+        }), &[], json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })),
+        tool("social_copy", "Social post copy", "Writes thumbnail headlines, a YouTube title/description/tags and captions with hashtags for Instagram, TikTok, Facebook and X from the project (name, lyrics) and your notes, cut to each platform's limits. engine=local uses Ollama (FREE, offline; may take a minute); engine=cloud uses the OpenRouter edit model (≈ 1¢). Saves copy.md and copy.json next to the social assets.", json!({
+            "engine": { "type": "string", "enum": ["local", "cloud"], "description": "Default: RustCut's setting (local)" },
+            "model": string("Ollama or OpenRouter model id (default: RustCut's setting)"),
+            "notes": string("What the video is, premiere date, vibe, call to action"),
+            "headline": string("A headline to keep first"),
+            "brand": boolean("Use the brand kit's name and handle (default true)"),
+        }), &[], json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })),
+        tool("pick_frames", "Pick thumbnail frames", "Scores frames of the finished edit (the middle of each main-track clip) as thumbnail backgrounds with a vision model: clear face, expression, sharpness, room for a headline. engine=local uses an installed Ollama vision model (FREE; e.g. qwen3-vl:8b); engine=cloud the OpenRouter vision model (≈ 1¢). Returns the best times with scores and reasons.", json!({
+            "count": int("How many to return (default 3)"),
+            "engine": { "type": "string", "enum": ["local", "cloud"], "description": "Default: RustCut's setting (local)" },
+        }), &[], json!({ "readOnlyHint": true, "openWorldHint": true })),
         tool("generate_still", "Generate still image (AI)", "Generates a title card, lower-third backdrop or transparent sticker from a prompt and drops it on an overlay video track at `start` (an ordinary image clip: transform, keyframes, filters and transitions apply). Lower thirds and stickers get a transparent background. BILLED: usually a few cents.", json!({
             "kind": { "type": "string", "enum": ["title_card", "lower_third", "sticker"] },
             "prompt": string("What it shows, e.g. 'Day 1 in Lisbon, warm sunset colours'"),
@@ -3475,7 +3657,18 @@ pub const COPILOT_TOOLS: &[&str] = &[
     "add_visualizer", "audio_react", "best_section", "measure_loudness", "set_transition",
     "apply_motion_preset", "export_srt", "export_lrc", "cost_report",
     "list_scene_todos", "add_scene_todo", "update_scene_todo", "delete_scene_todo", "brand_kit", "add_brand_asset",
+    "social_assets", "social_copy", "pick_frames",
 ];
+
+/// Why the Copilot may not run this call (paid options of otherwise free tools).
+pub fn copilot_refusal(name: &str, args: &Value) -> Option<String> {
+    let cloud = args["engine"].as_str().is_some_and(|e| e.eq_ignore_ascii_case("cloud"));
+    match name {
+        "social_assets" if args["ai_background"].as_bool() == Some(true) => Some("the AI background is paid; use the Social assets window".into()),
+        "social_copy" | "pick_frames" if cloud => Some("the cloud engine is paid; use engine=local or the Social assets window".into()),
+        _ => None,
+    }
+}
 
 /// The everyday subset for small local models (fewer schemas = a much faster first token).
 pub const COPILOT_CORE_TOOLS: &[&str] = &[
@@ -3515,6 +3708,9 @@ impl Bridge {
     pub fn call(&mut self, project: &mut Project, path: Option<&Path>, name: &str, args: &Value) -> std::result::Result<String, String> {
         if !COPILOT_TOOLS.contains(&name) {
             return Err(format!("`{name}` isn't available to the Copilot"));
+        }
+        if let Some(why) = copilot_refusal(name, args) {
+            return Err(why);
         }
         let s = &mut self.server;
         std::mem::swap(&mut s.project, project);
@@ -3564,7 +3760,7 @@ mod tests {
         assert!(s.handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let r = call(&mut s, 3, "tools/list", json!({}));
         let tools = r["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 75);
+        assert_eq!(tools.len(), 78);
         assert!(tools.iter().all(|t| t["inputSchema"]["type"] == "object"));
         assert_eq!(call(&mut s, 4, "ping", json!({}))["result"], json!({}));
     }
@@ -3596,6 +3792,31 @@ mod tests {
         assert_eq!(v["settings"]["sub"], "Bond Money", "unset fields keep their values");
         println!("{}", v["file"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn social_tools_dry_run_and_copilot_gating() {
+        let mut s = Server::new(Vec::new());
+        let (err, out) = tool_call(&mut s, "social_assets", json!({ "assets": ["youtube-thumbnail", "stories"], "headline": "Gold or red?", "badge": "New music", "brand": false, "dry_run": true }));
+        assert!(!err, "{out}");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        let ids: Vec<&str> = v["assets"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, vec!["youtube-thumbnail", "youtube-shorts", "tiktok-cover", "instagram-story", "facebook-story"]);
+        assert_eq!(v["assets"][0]["size"], json!([1280, 720]));
+        assert_eq!(v["assets"][3]["template"], "Promo card");
+        assert_eq!(v["estimated_usd"], 0.0);
+        let (err, out) = tool_call(&mut s, "social_assets", json!({ "assets": ["myspace"], "dry_run": true }));
+        assert!(err && out.contains("unknown asset"), "{out}");
+        let (err, out) = tool_call(&mut s, "social_assets", json!({ "template": "fancy", "brand": false, "dry_run": true }));
+        assert!(err && out.contains("template"), "{out}");
+        // The Copilot may run the free paths only.
+        assert!(copilot_refusal("social_assets", &json!({ "ai_background": true })).is_some());
+        assert!(copilot_refusal("social_copy", &json!({ "engine": "cloud" })).is_some());
+        assert!(copilot_refusal("pick_frames", &json!({ "engine": "local" })).is_none());
+        let mut b = Bridge::default();
+        let mut p = Project::default();
+        assert!(b.call(&mut p, None, "social_assets", &json!({ "ai_background": true })).unwrap_err().contains("paid"));
+        assert!(b.call(&mut p, None, "social_assets", &json!({ "brand": false, "dry_run": true })).is_ok());
     }
 
     #[test]

@@ -58,6 +58,7 @@ pub struct EditorApp {
     pub ai: ui::ai::AiUi,
     pub video_gen: ui::video_gen::VideoGenUi,
     pub image_gen: ui::image_gen::ImageGenUi,
+    pub social: ui::social_assets::SocialAssetsUi,
     pub storyboard: ui::storyboard::StoryboardUi,
     pub music: ui::music::MusicUi,
     pub local: ui::local_ai::LocalAiUi,
@@ -127,6 +128,7 @@ impl EditorApp {
             ai: Default::default(),
             video_gen: Default::default(),
             image_gen: Default::default(),
+            social: Default::default(),
             storyboard: Default::default(),
             music: Default::default(),
             local: Default::default(),
@@ -959,6 +961,7 @@ impl eframe::App for EditorApp {
         ui::ai::poll(self);
         ui::video_gen::poll(self);
         ui::image_gen::poll(self);
+        ui::social_assets::poll(self);
         ui::storyboard::poll(self);
         ui::music::poll(self);
         ui::local_ai::poll(self);
@@ -992,6 +995,7 @@ impl eframe::App for EditorApp {
         ui::ai::windows(ctx, self);
         ui::video_gen::window(ctx, self);
         ui::image_gen::window(ctx, self);
+        ui::social_assets::window(ctx, self);
         ui::storyboard::window(ctx, self);
         ui::music::window(ctx, self);
         ui::local_ai::transitions_window(ctx, self);

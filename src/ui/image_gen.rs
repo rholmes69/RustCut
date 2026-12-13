@@ -242,11 +242,14 @@ fn thumbnail_tab(ui: &mut Ui, app: &mut EditorApp) {
     let busy = app.image_gen.busy_with(|j| matches!(j, Job::Thumbnail { .. }));
     if go_button(ui, "🖼  Make thumbnail  (a few cents)", !busy) {
         let g = &app.image_gen;
-        let job = Job::Thumbnail { time: app.playhead, headline: g.headline.clone(), style: g.style, extra: g.extra.clone() };
+        let job = Job::Thumbnail { time: app.playhead, headline: g.headline.clone(), style: g.style, extra: g.extra.clone(), aspect: None };
         let ctx = ui.ctx().clone();
         start(app, &ctx, job);
     }
     jobs_list(ui, app, |j| matches!(j, Job::Thumbnail { .. }));
+    if ui.link("📣 Every platform's size, free with Ollama: Social assets…").clicked() {
+        app.social.open = true;
+    }
 
     let Some(path) = app.project.thumbnail.clone() else { return };
     ui.separator();

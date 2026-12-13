@@ -15,6 +15,8 @@ pub mod local;
 pub mod performance;
 pub mod reshoot;
 pub mod shot_breakdown;
+pub mod social_assets;
+pub mod social_copy;
 pub mod music_video;
 pub mod openrouter;
 pub mod references;

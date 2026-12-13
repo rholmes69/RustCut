@@ -56,6 +56,8 @@ pub struct AiSettings {
     pub copilot_cloud: bool,
     pub copilot_model: String,
     pub copilot_speak: bool,
+    /// Social assets: who writes copy and picks frames, "local" (Ollama, free) or "cloud".
+    pub social_engine: String,
 }
 
 impl Default for AiSettings {
@@ -80,6 +82,7 @@ impl Default for AiSettings {
             copilot_cloud: false,
             copilot_model: DEFAULT_EDIT_MODEL.into(),
             copilot_speak: true,
+            social_engine: "local".into(),
         }
     }
 }

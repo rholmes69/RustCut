@@ -7,6 +7,7 @@ pub mod economics;
 pub mod export_dialog;
 pub mod export_queue;
 pub mod image_gen;
+pub mod social_assets;
 pub mod inspector;
 pub mod library;
 pub mod local_ai;
