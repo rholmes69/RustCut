@@ -24,7 +24,7 @@ pub fn decider(app: &EditorApp) -> Decider {
     Decider::new(&app.ai.settings.ollama_url, &app.ai.settings.local_model)
 }
 
-fn refresh_models(app: &mut EditorApp, ctx: &Context) {
+pub fn refresh_models(app: &mut EditorApp, ctx: &Context) {
     let url = app.ai.settings.ollama_url.clone();
     app.local.models_error = None;
     app.local.models_job = Some(Task::spawn(ctx.clone(), move |_, _| Decider::models(&url).map(Some)));

@@ -242,18 +242,8 @@ pub fn run(project: &Project, project_dir: Option<&Path>, engine: &Engine, story
                 v
             }
             Engine::Local { url, model } => {
-                let body = json!({
-                    "model": model, "stream": false, "think": false, "format": schema(),
-                    "options": { "num_ctx": 12288, "num_predict": 2048, "temperature": 0.1 },
-                    "messages": [{ "role": "user", "content": text, "images": images.iter().map(|j| crate::util::base64(j)).collect::<Vec<_>>() }],
-                });
-                let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(1200)).build();
-                let r: Value = match agent.post(&format!("{}/api/chat", url.trim_end_matches('/'))).send_json(body) {
-                    Ok(r) => r.into_json()?,
-                    Err(ureq::Error::Status(c, r)) => bail!("Ollama: HTTP {c}: {}", r.into_string().unwrap_or_default().chars().take(300).collect::<String>()),
-                    Err(e) => bail!("Ollama isn't reachable at {url} ({e})"),
-                };
-                openrouter::parse_json_reply(r["message"]["content"].as_str().unwrap_or("")).context("the local model's answer was cut off or not valid JSON")?
+                let body = crate::ai::local::chat_body(model, "", &text, &schema(), &images, 12288, 2048, 0.1);
+                crate::ai::local::chat_json(url, body, 1200)?
             }
         };
         let found: Vec<Issue> = serde_json::from_value(v["issues"].clone()).unwrap_or_default();

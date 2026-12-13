@@ -290,6 +290,10 @@ pub fn show(ctx: &Context, app: &mut EditorApp) {
                         app.image_gen.open = true;
                         ui.close_menu();
                     }
+                    if ui.button("📣 Social assets (thumbnails, covers, captions)…").clicked() {
+                        app.social.open = true;
+                        ui.close_menu();
+                    }
                     ui.separator();
                     if ui.button("✨ Auto-reframe all clips…").clicked() {
                         app.ai.reframe_all_open = true;
