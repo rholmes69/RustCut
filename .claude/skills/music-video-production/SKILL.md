@@ -1,6 +1,6 @@
 ---
 name: music-video-production
-description: The whole RustCut music-video production, start to finish, for an artist's song (e.g. Aidan B. with Aishyla) - 360 character sheets for the leads, treatment written in camera terms, stills and redraws, animation, story-order re-cut, b-roll and surreal shots, editing effects, HyperFrames intro and outro cards with the logo, beat-matched transitions, then a matching lyric video, ending with exports and delivery. It starts by asking for the artist name, song title, treatment, lyrics and the audio file (default: Downloads). Use when the user asks for a new music video project "with everything", a lyric video for a finished music video, intro/outro cards with the logo, or asks which step comes next.
+description: The whole RustCut music-video production, start to finish, for an artist's song (e.g. Aidan B. with Aishyla) - 360 character sheets for the leads, treatment written in camera terms, stills and redraws, animation, story-order re-cut, b-roll and surreal shots, editing effects, HyperFrames intro and outro cards with the logo, Remotion and HyperFrames story overlays, beat-matched transitions, then a matching lyric video, ending with exports and delivery. It starts by asking for the artist name, song title, treatment, lyrics and the audio file (default: Downloads). Use when the user asks for a new music video project "with everything", a lyric video for a finished music video, intro/outro cards with the logo, or asks which step comes next.
 ---
 
 # Music video production: treatment to lyric video
@@ -61,6 +61,7 @@ Then repeat the five answers back in a short summary with the estimate for stage
 | 7 | B-roll | `/broll`, with `/camera-moves` and `/surreal-shots` | ≈ 20¢ per shot |
 | 8 | Transitions + beat effects, then editing effects | `/transitions`, then `/edit-effects` | free (an effect that needs a new shot ≈ 19¢) |
 | 9 | Intro and outro cards with the logo | this skill, below | free |
+| 9b | Story overlays: Remotion + HyperFrames motion graphics (feeds, likes, name cards, time stamps, particles, memory frames, end screen) | `/music-video-motion-ideas` | free |
 | 10 | Lyric video | this skill, below | free |
 | 11 | 1080p exports, delivery | this skill, below | free |
 
@@ -146,6 +147,15 @@ Templates are in `$K/cards/intro` (5.8 s, transparent, logo + "presents", then a
    - intro: `add_clip {media_id, start: 0}` lands on the track above Main, over the opening shot;
    - outro: `add_clip {media_id}` with no start appends it to the end of Main; then `set_transition {clip_id: <outro clip>, kind: "dip_black", duration: 4 beats}` (4 × 60 / BPM).
    - `render_frame` at 1 s, 3.5 s and song end + 4 s; `save_project`; restore any top-level keys the MCP server dropped (the node one-liner in `/transitions` step 4.6); export the 720p preview.
+
+## 9b. Story overlays (free, Remotion + HyperFrames)
+Run `/music-video-motion-ideas`:
+- It reads the treatment, the timed lyrics and the cut, and proposes ideas (typically 10 Remotion and 5 HyperFrames). Each idea is tied to a story beat and an exact time: a feed on a blank phone screen, likes on a social-media lyric, a name card on a first appearance, time-of-night stamps, particles on the chorus, memory frames in a montage, an end screen.
+- It saves the list as `motion-ideas.md`. Build only the ones the user picks.
+- They render as transparent MOVs on tracks above Main, so a later `produce` keeps them (it only rebuilds Main).
+- Back up `<Title>.before-overlays.rcproj` first.
+
+Model: Desire v3 (`Desire v2 music video/remotion/` and `hyperframes/v3/`).
 
 ## 10. Lyric video (free)
 A calm companion to the music video: a drifting gradient background, the music video's stills dimmed and blurred with a slow Ken Burns drift and dissolves, the same lyric timing restyled in Playfair, a wave visualizer, and the same intro and outro cards.
