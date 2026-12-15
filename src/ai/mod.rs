@@ -10,6 +10,7 @@ pub mod heygen;
 pub mod lipsync;
 pub mod lipsync_check;
 pub mod lipsync_studio;
+pub mod motion_suggest;
 pub mod listen;
 pub mod local;
 pub mod performance;
