@@ -424,4 +424,24 @@ mod tests {
         assert_eq!(clips[0].media_id(), Some(v), "other cuts of the shot are untouched");
         assert_eq!(clips[2].media_id(), Some(v));
     }
+
+    /// Paid (≈ 7¢): `ACC_FRAME=<current frame> ACC_IMAGE=<accessory photo> ACC_OUT=<dir>
+    /// [ACC_WEARER] [ACC_WHAT] [ACC_REDRAW=<description>]` draws the still with the accessory.
+    #[test]
+    #[ignore]
+    fn accessory_live() {
+        let (Ok(frame), Ok(image), Ok(out)) = (std::env::var("ACC_FRAME"), std::env::var("ACC_IMAGE"), std::env::var("ACC_OUT")) else { return };
+        let settings = crate::ai::openrouter::AiSettings::load();
+        let client = Client::new(settings.api_key().expect("no OpenRouter key"));
+        let redraw = std::env::var("ACC_REDRAW").ok();
+        let acc = Accessory {
+            image: image.into(),
+            wearer: std::env::var("ACC_WEARER").unwrap_or_default(),
+            what: std::env::var("ACC_WHAT").unwrap_or_default(),
+            edit_current: redraw.is_none(),
+        };
+        let mut sb = one_shot(&Project::default(), &Source::default(), redraw.as_deref().unwrap_or("x"), "", 4.0, false, Path::new(&out));
+        let (path, cost) = draw_accessory(&client, &mut sb, &settings.image_model, Some(Path::new(&frame)), &acc).unwrap();
+        println!("model {} · still {} · cost ${cost:.4}", settings.image_model, path.display());
+    }
 }
