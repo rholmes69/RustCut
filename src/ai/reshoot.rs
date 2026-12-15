@@ -145,6 +145,107 @@ pub fn draw(client: &Client, sb: &mut Storyboard, model: &str, look: Option<&Pat
     Ok((frame, cost))
 }
 
+/// An accessory (sunglasses, a chain, a hat…) from a photo, put on a character in the
+/// reshoot: either edited into the current frame (the scene stays as it is) or drawn
+/// into a new still from the shot's prompt.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Accessory {
+    /// The photo of the accessory.
+    pub image: PathBuf,
+    /// Who wears it, as named in the shot ("Aishyla"); empty = the main character.
+    pub wearer: String,
+    /// What it is and where it goes ("rimless gradient sunglasses on her face").
+    pub what: String,
+    /// Edit the current frame instead of redrawing the scene from the prompt.
+    pub edit_current: bool,
+}
+
+impl Accessory {
+    fn who(&self) -> String {
+        let w = self.wearer.trim();
+        if w.is_empty() { "the main character".into() } else { w.to_string() }
+    }
+
+    fn thing(&self) -> String {
+        let t = self.what.trim();
+        if t.is_empty() { "accessory".into() } else { t.to_string() }
+    }
+
+    /// The prompt for editing the current frame (reference 1) with the accessory (reference 2).
+    pub fn edit_prompt(&self) -> String {
+        let (who, thing) = (self.who(), self.thing());
+        format!(
+            "Edit the first reference image, a frame from a music video: {who} now wears the {thing} shown in the second reference image. \
+             Copy it exactly: its shape, frame, colour, lens tint, material, finish and size, fitted naturally to {who} with correct perspective, reflections and shadows that match the scene's lighting. \
+             Keep everything else exactly the same: {who}'s face, features, expression, skin tone, hair and pose, the wardrobe, any other people, the setting, lighting, colours, framing and camera angle. \
+             Do not copy any logo, brand mark, monogram or text from the second image; the {thing} has none. \
+             Photorealistic, the same aspect ratio as the first image, no added text."
+        )
+    }
+
+    /// The note for the accessory reference when redrawing from the prompt ("Reference image N …").
+    pub fn redraw_note(&self) -> String {
+        format!(
+            "shows the {thing} {who} wears in this shot: copy its shape, frame, colour, lens tint, material and size exactly and fit it naturally; no logo, brand mark or text on it; ignore anything else in that image.",
+            thing = self.thing(),
+            who = self.who()
+        )
+    }
+
+    /// Added to the motion prompt so the video model keeps the accessory on.
+    pub fn motion_note(&self) -> String {
+        format!("{} keeps wearing the {} throughout; it stays exactly the same and does not slip, change or disappear.", self.who(), self.thing())
+    }
+}
+
+/// The cast member to put the accessory on: the first one named in the description,
+/// else the first in the cast; empty without a cast.
+pub fn default_wearer(src: &Source, description: &str) -> String {
+    let Some(sb) = &src.storyboard else { return String::new() };
+    let lower = description.to_lowercase();
+    sb.cast
+        .iter()
+        .find(|c| c.name.split_whitespace().next().is_some_and(|w| lower.contains(&w.to_lowercase())))
+        .or_else(|| sb.cast.first())
+        .map(|c| c.name.clone())
+        .unwrap_or_default()
+}
+
+/// Draws the reshoot still with `acc`: an edit of `current` (the shot's frame), or a
+/// redraw from the shot's prompt with the accessory photo as an extra reference.
+pub fn draw_accessory(client: &Client, sb: &mut Storyboard, model: &str, current: Option<&Path>, acc: &Accessory) -> Result<(PathBuf, f64)> {
+    if !acc.image.is_file() {
+        bail!("choose a photo of the accessory first");
+    }
+    std::fs::create_dir_all(&sb.dir)?;
+    let models = image_gen::list_models(client).unwrap_or_default();
+    let cost = if acc.edit_current {
+        let current = current.ok_or_else(|| anyhow!("couldn't grab the current frame of this clip"))?;
+        let m = models.iter().find(|m| m.id == model);
+        if m.is_some_and(|m| !m.reference_input) {
+            bail!("{model} can't edit images; pick an image model that can (e.g. Gemini) in AI settings");
+        }
+        let (cw, ch) = sb.aspect.size_for(1080);
+        let read = |p: &Path| -> Result<(Vec<u8>, &'static str)> { Ok((std::fs::read(p)?, storyboard::mime_for(p))) };
+        let req = image_gen::ImageRequest {
+            model: model.to_string(),
+            prompt: acc.edit_prompt(),
+            aspect_ratio: m.and_then(|m| m.pick_aspect(cw as f64, ch as f64)),
+            resolution: m.and_then(image_gen::ImageModel::pick_resolution),
+            transparent: false,
+            references: vec![read(current)?, read(&acc.image)?],
+        };
+        storyboard::finish_frame(client, sb, 0, &req)?
+    } else {
+        if sb.shots[0].description.is_empty() {
+            bail!("describe what the new shot should show");
+        }
+        storyboard::generate_frame_with(client, sb, 0, model, &models, current, &[(acc.image.clone(), acc.redraw_note())])?
+    };
+    let frame = sb.shots[0].frame.clone().ok_or_else(|| anyhow!("no image came back"))?;
+    Ok((frame, cost))
+}
+
 /// Animates the drawn still. `Ok(None)` if cancelled.
 pub fn animate(client: &Client, sb: &Storyboard, m: &VideoModel, cancel: &AtomicBool, report: &mut dyn FnMut(f32, &str)) -> Result<Option<Generated>> {
     storyboard::animate_shot(client, sb, 0, m, false, cancel, report)
@@ -204,6 +305,33 @@ pub fn apply(project: &mut Project, clip: Id, path: &Path, info: ProbeInfo) -> R
 mod tests {
     use super::*;
     use crate::model::MediaItem;
+
+    #[test]
+    fn accessory_prompts_name_the_wearer_and_ban_logos() {
+        let a = Accessory { image: "glasses.png".into(), wearer: "Aishyla".into(), what: "rimless gradient sunglasses".into(), edit_current: true };
+        let e = a.edit_prompt();
+        assert!(e.contains("Aishyla now wears the rimless gradient sunglasses shown in the second reference image"));
+        assert!(e.contains("Keep everything else exactly the same") && e.contains("logo"));
+        assert!(a.redraw_note().starts_with("shows the rimless gradient sunglasses Aishyla wears"));
+        assert!(a.motion_note().starts_with("Aishyla keeps wearing the rimless gradient sunglasses"));
+        let blank = Accessory::default();
+        assert!(blank.edit_prompt().contains("the main character now wears the accessory"));
+    }
+
+    #[test]
+    fn default_wearer_is_the_cast_member_in_the_shot() {
+        let cast = vec![
+            storyboard::CastMember { name: "Aidan B.".into(), photo: "a.png".into() },
+            storyboard::CastMember { name: "Aishyla".into(), photo: "b.png".into() },
+        ];
+        let p = Project::default();
+        let mut sb = one_shot(&p, &Source::default(), "x", "y", 4.0, false, Path::new("."));
+        sb.cast = cast;
+        let src = Source { storyboard: Some(sb), shot: Some(0), performance: false };
+        assert_eq!(default_wearer(&src, "Close-up of Aishyla by the pool"), "Aishyla");
+        assert_eq!(default_wearer(&src, "A wide shot of the skyline"), "Aidan B.");
+        assert_eq!(default_wearer(&Source::default(), "Aishyla"), "");
+    }
 
     #[test]
     fn reads_shot_numbers_from_file_names() {
@@ -295,5 +423,25 @@ mod tests {
         assert_eq!(clips[1].volume, 0.0);
         assert_eq!(clips[0].media_id(), Some(v), "other cuts of the shot are untouched");
         assert_eq!(clips[2].media_id(), Some(v));
+    }
+
+    /// Paid (≈ 7¢): `ACC_FRAME=<current frame> ACC_IMAGE=<accessory photo> ACC_OUT=<dir>
+    /// [ACC_WEARER] [ACC_WHAT] [ACC_REDRAW=<description>]` draws the still with the accessory.
+    #[test]
+    #[ignore]
+    fn accessory_live() {
+        let (Ok(frame), Ok(image), Ok(out)) = (std::env::var("ACC_FRAME"), std::env::var("ACC_IMAGE"), std::env::var("ACC_OUT")) else { return };
+        let settings = crate::ai::openrouter::AiSettings::load();
+        let client = Client::new(settings.api_key().expect("no OpenRouter key"));
+        let redraw = std::env::var("ACC_REDRAW").ok();
+        let acc = Accessory {
+            image: image.into(),
+            wearer: std::env::var("ACC_WEARER").unwrap_or_default(),
+            what: std::env::var("ACC_WHAT").unwrap_or_default(),
+            edit_current: redraw.is_none(),
+        };
+        let mut sb = one_shot(&Project::default(), &Source::default(), redraw.as_deref().unwrap_or("x"), "", 4.0, false, Path::new(&out));
+        let (path, cost) = draw_accessory(&client, &mut sb, &settings.image_model, Some(Path::new(&frame)), &acc).unwrap();
+        println!("model {} · still {} · cost ${cost:.4}", settings.image_model, path.display());
     }
 }

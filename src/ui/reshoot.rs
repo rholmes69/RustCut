@@ -34,6 +34,12 @@ pub struct ReshootUi {
     refusal: Option<String>,
     /// "Break into shots" tab.
     split: bool,
+    /// An accessory photo to put on a character (empty `image` = none).
+    accessory: reshoot::Accessory,
+    /// Show the accessory section open (opened from "Add an accessory…").
+    accessory_open: bool,
+    /// The accessory the current still was drawn with, kept on while animating.
+    drawn_accessory: Option<reshoot::Accessory>,
     bd: Breakdown,
 }
 
@@ -80,9 +86,20 @@ pub fn open(app: &mut EditorApp, clip: Id) {
     r.lead = !src.no_lead();
     r.keep_look = true;
     r.redo_lipsync = src.performance;
+    r.accessory = reshoot::Accessory { wearer: reshoot::default_wearer(&src, &r.description), edit_current: true, ..Default::default() };
     r.src = src;
     r.clip = Some(clip);
     r.bd.target = 3;
+}
+
+/// Opens the window with the accessory section open (right-click → Add an accessory…).
+pub fn open_accessory(app: &mut EditorApp, clip: Id) {
+    open(app, clip);
+    app.reshoot.accessory_open = true;
+}
+
+fn has_accessory(app: &EditorApp) -> bool {
+    !app.reshoot.accessory.image.as_os_str().is_empty()
 }
 
 fn busy(app: &EditorApp) -> bool {
@@ -233,12 +250,23 @@ fn start_draw(app: &mut EditorApp, ctx: &Context) {
     };
     let r = &app.reshoot;
     let sb = reshoot::one_shot(&app.project, &r.src, &r.description, &r.motion, c.duration, !r.lead, &dir);
-    let look = if r.keep_look { reshoot::current_look(&app.project, clip, &dir).ok() } else { None };
+    let acc = has_accessory(app).then(|| r.accessory.clone());
+    let want_look = r.keep_look || acc.as_ref().is_some_and(|a| a.edit_current);
+    let look = if want_look { reshoot::current_look(&app.project, clip, &dir).ok() } else { None };
     let model = app.ai.settings.image_model.clone();
+    app.reshoot.drawn_accessory = acc.clone();
     app.reshoot.draw_job = Some(Task::spawn(ctx.clone(), move |_, report| {
-        report(0.1, "Drawing the new still…");
         let mut sb = sb;
-        let (_, cost) = reshoot::draw(&Client::new(key), &mut sb, &model, look.as_deref())?;
+        let (_, cost) = match &acc {
+            Some(a) => {
+                report(0.1, if a.edit_current { "Adding the accessory to the current frame…" } else { "Redrawing the scene with the accessory…" });
+                reshoot::draw_accessory(&Client::new(key), &mut sb, &model, look.as_deref(), a)?
+            }
+            None => {
+                report(0.1, "Drawing the new still…");
+                reshoot::draw(&Client::new(key), &mut sb, &model, look.as_deref())?
+            }
+        };
         Ok(Some((sb, cost)))
     }));
 }
@@ -248,6 +276,9 @@ fn start_animate(app: &mut EditorApp, ctx: &Context, m: VideoModel) {
     let Some(mut sb) = app.reshoot.sb.clone() else { return };
     // Motion may have been edited after drawing.
     sb.shots[0].motion = app.reshoot.motion.trim().to_string();
+    if let Some(a) = &app.reshoot.drawn_accessory {
+        sb.shots[0].motion = format!("{} {}", sb.shots[0].motion, a.motion_note()).trim().to_string();
+    }
     app.reshoot.refusal = None;
     app.reshoot.animate_job = Some(Task::spawn(ctx.clone(), move |cancel, report| match reshoot::animate(&Client::new(key), &sb, &m, cancel, report) {
         Ok(g) => Ok(g.map(Animated::Done)),
@@ -469,6 +500,7 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                     ui.checkbox(&mut app.reshoot.lead, "The lead / cast appear in this shot").on_hover_text("Untick for shots of other people or places");
                 }
                 ui.checkbox(&mut app.reshoot.keep_look, "Keep the current shot's look (wardrobe, setting, colours)");
+                accessory_ui(ui, app);
                 if app.reshoot.src.performance {
                     let est = (c.duration.ceil() + 1.0) * crate::ai::performance::usd_per_second(&app.ai.settings.performance_model);
                     ui.checkbox(&mut app.reshoot.redo_lipsync, format!("Redo the lip-sync performance afterwards (≈ ${est:.2})")).on_hover_text("This clip was lip-synced; the new footage needs it again (fal.ai Seedance)");
@@ -514,10 +546,15 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                 return;
             }
 
-            let has_text = !app.reshoot.description.trim().is_empty();
+            let acc = has_accessory(app);
+            let can_draw = !app.reshoot.description.trim().is_empty() || (acc && app.reshoot.accessory.edit_current);
             ui.horizontal(|ui| {
-                let label = if frame.is_some() { format!("↻ Redraw still (≈ ${FRAME_PRICE:.2})") } else { format!("🎨 Draw new still (≈ ${FRAME_PRICE:.2})") };
-                if ui.add_enabled(has_text, Button::new(label)).on_disabled_hover_text("Describe the new shot first").clicked() {
+                let label = match (acc, frame.is_some()) {
+                    (true, _) => format!("🕶 Draw with the accessory (≈ ${FRAME_PRICE:.2})"),
+                    (false, true) => format!("↻ Redraw still (≈ ${FRAME_PRICE:.2})"),
+                    (false, false) => format!("🎨 Draw new still (≈ ${FRAME_PRICE:.2})"),
+                };
+                if ui.add_enabled(can_draw, Button::new(label)).on_disabled_hover_text("Describe the new shot first").clicked() {
                     start_draw(app, ui.ctx());
                 }
                 if app.reshoot.spent > 0.0 {
@@ -583,6 +620,57 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
 
 /// The "Break into shots" tab: shot length, the shot list (each with Copy buttons),
 /// the multi-shot prompt, then generation shot by shot or as one continuous clip.
+/// The "🕶 Add an accessory from a photo" section of the one-shot reshoot.
+fn accessory_ui(ui: &mut Ui, app: &mut EditorApp) {
+    let cast = cast_names(app);
+    egui::CollapsingHeader::new("🕶 Add an accessory from a photo")
+        .id_salt("reshoot-accessory")
+        .default_open(app.reshoot.accessory_open)
+        .show(ui, |ui| {
+            ui.label(widgets::dim("Sunglasses, a chain, earrings, a hat… Put it on a character, then animate with this shot's prompt.").small());
+            let image = app.reshoot.accessory.image.clone();
+            ui.horizontal(|ui| {
+                if !image.as_os_str().is_empty() {
+                    if let Some(t) = crate::ui::storyboard::thumb(app, ui, &image) {
+                        ui.image((t, egui::vec2(56.0, 56.0)));
+                    }
+                }
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        if ui.button("📂 Choose photo…").clicked() {
+                            if let Some(p) = rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg", "webp"]).pick_file() {
+                                app.reshoot.accessory.image = p;
+                            }
+                        }
+                        if !image.as_os_str().is_empty() {
+                            ui.label(widgets::dim(image.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).small());
+                            if ui.small_button("✕").on_hover_text("No accessory").clicked() {
+                                app.reshoot.accessory.image = Default::default();
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Worn by");
+                        ui.add(TextEdit::singleline(&mut app.reshoot.accessory.wearer).desired_width(120.0).hint_text("the main character"));
+                        if !cast.is_empty() {
+                            egui::ComboBox::from_id_salt("reshoot-acc-wearer").selected_text("cast").width(70.0).show_ui(ui, |ui| {
+                                for n in &cast {
+                                    if ui.selectable_label(app.reshoot.accessory.wearer == *n, n).clicked() {
+                                        app.reshoot.accessory.wearer = n.clone();
+                                    }
+                                }
+                            });
+                        }
+                    });
+                });
+            });
+            ui.add(TextEdit::singleline(&mut app.reshoot.accessory.what).desired_width(420.0).hint_text("What it is, e.g. rimless gradient sunglasses with silver arms"));
+            ui.radio_value(&mut app.reshoot.accessory.edit_current, true, "Edit the current frame (the scene stays as it is)");
+            ui.radio_value(&mut app.reshoot.accessory.edit_current, false, "Redraw the scene from the prompt above, wearing it");
+            ui.label(widgets::dim("Logos and text on the item are left off. Needs an image model that takes references (e.g. Gemini).").small());
+        });
+}
+
 fn breakdown_ui(ui: &mut Ui, app: &mut EditorApp, total: f64, is_busy: bool) {
     let ctx = ui.ctx().clone();
     ui.add_enabled_ui(!is_busy, |ui| {

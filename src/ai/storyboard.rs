@@ -365,6 +365,13 @@ pub fn mime_for(path: &Path) -> &'static str {
 /// Draws (or redraws) shot `i`'s frame. Another shot's frame, when given, is passed
 /// as a reference so the look stays consistent. Returns the cost.
 pub fn generate_frame(client: &Client, sb: &mut Storyboard, i: usize, model: &str, models: &[ImageModel], reference: Option<&Path>) -> Result<f64> {
+    generate_frame_with(client, sb, i, model, models, reference, &[])
+}
+
+/// Like [`generate_frame`], with extra reference images after the others, each with a
+/// note on what it shows (e.g. an accessory a character wears in this shot). Each note
+/// is added to the prompt as "Reference image N <note>".
+pub fn generate_frame_with(client: &Client, sb: &mut Storyboard, i: usize, model: &str, models: &[ImageModel], reference: Option<&Path>, extras: &[(PathBuf, String)]) -> Result<f64> {
     if i >= sb.shots.len() {
         bail!("there is no shot {}", i + 1);
     }
@@ -384,7 +391,7 @@ pub fn generate_frame(client: &Client, sb: &mut Storyboard, i: usize, model: &st
             transparent: false,
             references: cast.into_iter().map(|c| c.1).chain(reference).collect(),
         };
-        return finish_frame(client, sb, i, &req);
+        return finish_frame(client, sb, i, &with_extras(req, extras, can_ref)?);
     }
     let character = sb.character.as_deref().filter(|_| can_ref && !sb.shots[i].no_lead).and_then(read);
     let req = ImageRequest {
@@ -395,7 +402,23 @@ pub fn generate_frame(client: &Client, sb: &mut Storyboard, i: usize, model: &st
         transparent: false,
         references: character.into_iter().chain(reference).collect(),
     };
-    finish_frame(client, sb, i, &req)
+    finish_frame(client, sb, i, &with_extras(req, extras, can_ref)?)
+}
+
+/// Appends the extra references and their notes to `req`.
+fn with_extras(mut req: ImageRequest, extras: &[(PathBuf, String)], can_ref: bool) -> Result<ImageRequest> {
+    if extras.is_empty() {
+        return Ok(req);
+    }
+    if !can_ref {
+        bail!("{} can't take reference images; pick an image model that can (e.g. Gemini) in AI settings", req.model);
+    }
+    for (path, note) in extras {
+        let bytes = std::fs::read(path).with_context(|| format!("can't read {}", path.display()))?;
+        req.references.push((bytes, mime_for(path)));
+        req.prompt += &format!(" Reference image {} {}", req.references.len(), note.trim());
+    }
+    Ok(req)
 }
 
 /// Prompt for a storyboard with a cast: one reference photo per person named in the shot,
@@ -418,7 +441,7 @@ pub fn cast_frame_prompt(sb: &Storyboard, i: usize, names: &[String], with_style
     p
 }
 
-fn finish_frame(client: &Client, sb: &mut Storyboard, i: usize, req: &ImageRequest) -> Result<f64> {
+pub fn finish_frame(client: &Client, sb: &mut Storyboard, i: usize, req: &ImageRequest) -> Result<f64> {
     let img = image_gen::generate(client, req)?;
     let path = image_gen::save(&img, &sb.dir, &format!("shot-{:02}", i + 1))?;
     let cost = img.cost.unwrap_or(0.0);
