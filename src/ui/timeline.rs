@@ -47,6 +47,7 @@ enum ClipMenu {
     LipSyncStudio,
     HeyGen,
     Reshoot,
+    Accessory,
     Replace,
     Preview,
     Freeze,
@@ -702,6 +703,14 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
                             ui.close_menu();
                         }
                         if ui
+                            .button("🕶  Add an accessory (AI)…")
+                            .on_hover_text("Put sunglasses, jewellery or a hat from a photo on a character in this shot, then re-animate it")
+                            .clicked()
+                        {
+                            pick(ClipMenu::Accessory);
+                            ui.close_menu();
+                        }
+                        if ui
                             .button("👄  Lip-sync to dialogue (AI)…")
                             .on_hover_text("Make the character's mouth match the voice clip over this shot (fal.ai)")
                             .clicked()
@@ -865,6 +874,7 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
             ClipMenu::LipSyncStudio => crate::ui::lipsync_studio::open_for(app, id),
             ClipMenu::HeyGen => crate::ui::heygen::open(app, &ctx, id),
             ClipMenu::Reshoot => crate::ui::reshoot::open(app, id),
+            ClipMenu::Accessory => crate::ui::reshoot::open_accessory(app, id),
             ClipMenu::Replace => crate::ui::replace::open(app, id),
             ClipMenu::EditGraphic => crate::ui::motion_graphics::open_edit(app, id),
             ClipMenu::ExportAudio => crate::ui::clip_export::export_audio(app, &ctx, id),
