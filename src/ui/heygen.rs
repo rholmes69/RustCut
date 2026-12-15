@@ -27,6 +27,16 @@ pub struct HeygenUi {
     job: Option<Task<(Rendered, Inputs)>>,
     /// The estimate was confirmed once (the Generate button asks twice).
     armed: bool,
+    /// Index into `heygen::motion_prompts(male)` for the prompt dropdowns.
+    genre: usize,
+    /// Male singer prompts instead of female.
+    male: bool,
+}
+
+/// The first few words of a prompt, for the closed dropdown.
+fn short_prompt(p: &str) -> String {
+    let s: String = p.chars().take(34).collect();
+    if s.len() < p.len() { format!("{}…", s.trim_end()) } else { s }
 }
 
 impl Default for HeygenUi {
@@ -43,6 +53,8 @@ impl Default for HeygenUi {
             balance_job: None,
             job: None,
             armed: false,
+            genre: 0,
+            male: false,
         }
     }
 }
@@ -353,6 +365,32 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                     if h.opts.engine.is_avatar6() {
                         ui.checkbox(&mut h.opts.fast, "Fast tier (2× price)");
                     }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Singer");
+                    ComboBox::from_id_salt("heygen-singer").selected_text(if h.male { "Male" } else { "Female" }).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut h.male, false, "Female");
+                        ui.selectable_value(&mut h.male, true, "Male");
+                    });
+                    let sets = heygen::motion_prompts(h.male);
+                    ui.label("Genre");
+                    let genre = h.genre.min(sets.len() - 1);
+                    ComboBox::from_id_salt("heygen-genre").selected_text(sets[genre].0).show_ui(ui, |ui| {
+                        for (i, (name, _)) in sets.iter().enumerate() {
+                            ui.selectable_value(&mut h.genre, i, *name);
+                        }
+                    });
+                    ui.label("Prompt");
+                    let prompts = &sets[h.genre.min(sets.len() - 1)].1;
+                    let current = prompts.iter().position(|p| *p == h.opts.motion_prompt);
+                    let shown = current.map(|i| format!("{}. {}", i + 1, short_prompt(prompts[i]))).unwrap_or_else(|| "Pick a prompt…".into());
+                    ComboBox::from_id_salt("heygen-prompt").width(260.0).selected_text(shown).show_ui(ui, |ui| {
+                        for (i, p) in prompts.iter().enumerate() {
+                            if ui.selectable_label(current == Some(i), format!("{}. {p}", i + 1)).clicked() {
+                                h.opts.motion_prompt = p.to_string();
+                            }
+                        }
+                    });
                 });
                 ui.add(TextEdit::singleline(&mut h.opts.motion_prompt).desired_width(450.0).hint_text("Motion prompt (optional), e.g. sings with feeling, eyes closing on the long notes"));
 

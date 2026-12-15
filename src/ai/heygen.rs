@@ -113,6 +113,93 @@ impl Engine {
     }
 }
 
+/// A genre and its five ready-made motion prompts.
+pub type PromptSet = (&'static str, [&'static str; 5]);
+
+/// The prompt list for a female (`male == false`) or male R&B singer.
+pub fn motion_prompts(male: bool) -> &'static [PromptSet] {
+    if male { MALE_MOTION_PROMPTS } else { MOTION_PROMPTS }
+}
+
+/// Ready-made motion prompts for a female R&B singer, five per genre: realistic,
+/// small performance movements that keep the mouth visible for the lip-sync.
+pub const MOTION_PROMPTS: &[PromptSet] = &[
+    ("Ballad", [
+        "Sings with feeling, eyes closing on the long notes, then opening softly toward the camera",
+        "Slow, steady breaths between lines, brows lifting with emotion, a slight head tilt on the high notes",
+        "Hand resting over her heart on the chorus, chin rising gently as her voice swells",
+        "Holds a still, vulnerable gaze into the lens, lips trembling slightly on the quiet lines",
+        "Sways very slowly side to side, shoulders relaxed, eyes glistening, a small smile at the end of a phrase",
+    ]),
+    ("Slow jam", [
+        "Sultry, unhurried delivery, a slow knowing smile, eyelids half-lowered between lines",
+        "Rolls her shoulders slowly to the groove, head dipping on the beat, eyes locked on the camera",
+        "Runs her fingertips lightly along her collarbone, then lets the hand fall as she sings",
+        "Leans in slightly toward the lens on the hook, a soft playful glance away, then back",
+        "Gentle hip sway with relaxed arms, lips curling into a smile on the ad-libs",
+    ]),
+    ("Neo-soul", [
+        "Nods softly to the backbeat, eyes closed, fingers snapping lightly at her side",
+        "Free, loose head movement on the runs, an easy smile, one hand tracing the melody in the air",
+        "Laid-back posture, shoulders bouncing gently in the pocket, a warm look into the lens",
+        "Hums between lines with closed eyes, then opens them with a relaxed, confident smile",
+        "Touches her earring as she sings, a slow sway, natural blinks, calm and soulful",
+    ]),
+    ("Up-tempo", [
+        "Confident, energetic delivery, head bobbing on every beat, a bright smile between lines",
+        "Shoulder shimmies on the hook, quick playful glances to the camera, hair moving naturally",
+        "Points toward the lens on the chorus, then a short spin of the wrist, upbeat and joyful",
+        "Steps side to side with the rhythm, arms loose, laughing lightly between phrases",
+        "Snaps her head toward the camera on the downbeat, eyebrows raised, sassy and fun",
+    ]),
+    ("Gospel / power", [
+        "Builds from a calm verse to a powerful belt, chin lifting and eyes closing on the big note",
+        "Raises one open hand slowly on the climax, face full of emotion, strong steady posture",
+        "Deep breath before the high note, shoulders rising, then a full-voiced belt with brows drawn together",
+        "Shakes her head gently during the runs, eyes squeezed shut, overcome with feeling",
+        "Steps forward slightly on the final chorus, both hands open at her sides, voice soaring",
+    ]),
+];
+
+/// The same five genres for a male R&B singer.
+pub const MALE_MOTION_PROMPTS: &[PromptSet] = &[
+    ("Ballad", [
+        "Sings with feeling, eyes closing on the long notes, jaw relaxed, then a steady look back into the camera",
+        "Brows drawn together with longing, a slow shake of the head on the hurt lines, voice soft and sincere",
+        "Fist resting lightly against his chest on the chorus, chin rising as his voice swells",
+        "Still and vulnerable, eyes glossy, a slow exhale between lines, looking straight into the lens",
+        "Slowly rubs his thumb across his palm as he sings, shoulders low, a faint regretful smile",
+    ]),
+    ("Slow jam", [
+        "Smooth, unhurried delivery, a slow confident smile, eyelids half-lowered, head tilted slightly",
+        "Leans back with relaxed shoulders, nodding slowly to the groove, eyes locked on the camera",
+        "Strokes his jaw lightly with his fingers between lines, then lets the hand drop as he sings",
+        "Leans toward the lens on the hook, bites his lower lip briefly on a pause, then a knowing smile",
+        "Gentle sway with one hand in his pocket, a soft laugh and smile on the ad-libs",
+    ]),
+    ("Neo-soul", [
+        "Nods to the backbeat with eyes closed, fingers tapping the rhythm against his leg",
+        "Loose head movement on the runs, an easy grin, one hand gliding through the air with the melody",
+        "Laid-back posture, shoulders bouncing in the pocket, a warm unhurried look into the lens",
+        "Hums with eyes closed, then opens them with a calm, confident half-smile",
+        "Adjusts the cuff of his sleeve as he sings, a slow sway, natural blinks, cool and soulful",
+    ]),
+    ("Up-tempo", [
+        "Confident, energetic delivery, head bobbing on every beat, a big smile between lines",
+        "Shoulder bounces and a quick two-step on the hook, playful glances to the camera",
+        "Points toward the lens on the chorus, then brushes off his shoulder, upbeat and cocky",
+        "Steps side to side with the rhythm, arms loose, laughing between phrases",
+        "Snaps his head toward the camera on the downbeat, eyebrows raised, smooth and fun",
+    ]),
+    ("Gospel / power", [
+        "Builds from a calm verse to a powerful belt, chin lifting, veins in his neck showing on the big note",
+        "Raises one open hand slowly on the climax, face full of emotion, feet planted, strong posture",
+        "Deep breath before the high note, chest rising, then a full-voiced belt with eyes squeezed shut",
+        "Shakes his head slowly through the runs, hand over his heart, overcome with feeling",
+        "Steps forward on the final chorus, both arms opening wide at his sides, voice soaring",
+    ]),
+];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Options {
     pub engine: Engine,
@@ -620,6 +707,17 @@ pub fn apply(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn motion_prompts_five_genres_of_five() {
+        assert_eq!(super::MOTION_PROMPTS.len(), 5);
+        assert_eq!(super::MALE_MOTION_PROMPTS.len(), 5);
+        for (_, prompts) in super::MOTION_PROMPTS.iter().chain(super::MALE_MOTION_PROMPTS) {
+            for p in prompts {
+                assert!(!p.is_empty() && p.len() < 1200);
+            }
+        }
+    }
+
     use super::*;
 
     #[test]
