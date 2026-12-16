@@ -525,10 +525,25 @@ fn animation_tab(ui: &mut Ui, app: &mut EditorApp) {
     }
 }
 
+/// Explorer's command line for showing `path`. Explorer only understands backslashes, and
+/// wants quotes around the path alone: quoting all of `/select,…` (what `Command::arg` does
+/// for a path with a space) makes it open Documents instead. A file that has gone missing
+/// shows the folder it was in.
+#[cfg(windows)]
+fn explorer_args(path: &std::path::Path) -> String {
+    // `absolute` also turns every `/` into `\`.
+    let full = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    match full.parent() {
+        Some(dir) if !full.exists() => format!("\"{}\"", dir.display()),
+        _ => format!("/select,\"{}\"", full.display()),
+    }
+}
+
 fn reveal_in_folder(path: &std::path::Path) {
     #[cfg(windows)]
     {
-        let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("explorer").raw_arg(explorer_args(path)).spawn();
     }
     #[cfg(target_os = "macos")]
     {
@@ -544,4 +559,24 @@ fn reveal_in_folder(path: &std::path::Path) {
 
 pub fn reveal(path: &std::path::Path) {
     reveal_in_folder(path);
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::explorer_args;
+
+    #[test]
+    fn show_in_folder_quotes_only_the_path_and_uses_backslashes() {
+        let dir = std::env::temp_dir().join("rustcut reveal test, comma");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("my clip.mp4");
+        std::fs::write(&file, b"x").unwrap();
+        let want = format!("/select,\"{}\"", file.display());
+        assert_eq!(explorer_args(&file), want);
+        let forward = std::path::PathBuf::from(file.display().to_string().replace('\\', "/"));
+        assert_eq!(explorer_args(&forward), want);
+        // A missing file opens its folder instead.
+        assert_eq!(explorer_args(&dir.join("gone.mp4")), format!("\"{}\"", dir.display()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
