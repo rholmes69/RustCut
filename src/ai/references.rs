@@ -227,7 +227,7 @@ mod tests {
     }
 
     /// PAID, manual: `REF_IMAGES="a.png;b.png;dog.png;place.jpg" REF_PROMPT_FILE=prompt.txt (or REF_PROMPT="…")
-    /// [REF_SECONDS=5 REF_MODEL=fast|best REF_ASPECT=16:9 REF_OUT=folder REF_DRY=1]
+    /// [REF_SECONDS=5 REF_MODEL=fast|best REF_ASPECT=16:9 REF_AUDIO=line.mp3 REF_OUT=folder REF_DRY=1]
     /// cargo test --lib refshot_live -- --ignored --nocapture`
     #[test]
     #[ignore]
@@ -239,7 +239,7 @@ mod tests {
             Err(_) => std::env::var("REF_PROMPT").expect("REF_PROMPT or REF_PROMPT_FILE"),
         };
         let seconds = std::env::var("REF_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(5);
-        let shot = RefShot::new(&prompt, images, seconds, &std::env::var("REF_MODEL").unwrap_or_default(), &std::env::var("REF_ASPECT").unwrap_or_else(|_| "16:9".into()));
+        let shot = RefShot::new(&prompt, images, seconds, &std::env::var("REF_MODEL").unwrap_or_default(), &std::env::var("REF_ASPECT").unwrap_or_else(|_| "16:9".into())).with_audio(std::env::var("REF_AUDIO").ok().map(PathBuf::from));
         for (i, p) in shot.images.iter().enumerate() {
             println!("@Image{} = {}", i + 1, p.display());
         }

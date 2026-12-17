@@ -823,7 +823,9 @@ total spent: ${:.3}", sb.dir.display(), sb.spent);
                          Consistent face, hairstyle, skin tone, outfit and accessories in every view. Soft even studio lighting, sharp detail, no text, no labels, no watermark."
                     )
                 });
-                let references = reference.iter().map(|p| (std::fs::read(p).expect("MV_SHEET_REF"), crate::ai::storyboard::mime_for(p))).collect();
+                // MV_SHEET_REFS="a.png;b.png;c.png" adds more reference images, in that order after MV_SHEET_REF.
+                let more: Vec<std::path::PathBuf> = std::env::var("MV_SHEET_REFS").unwrap_or_default().split(';').map(str::trim).filter(|s| !s.is_empty()).map(Into::into).collect();
+                let references = reference.iter().chain(more.iter()).map(|p| (std::fs::read(p).expect("reference image"), crate::ai::storyboard::mime_for(p))).collect();
                 let aspect = std::env::var("MV_SHEET_ASPECT").unwrap_or_else(|_| "16:9".into());
                 let kind = std::env::var("MV_SHEET_KIND").unwrap_or_else(|_| "character-sheet".into());
                 let req = crate::ai::image_gen::ImageRequest { model: settings.image_model.clone(), prompt, aspect_ratio: Some(aspect), resolution: None, transparent: false, references };
