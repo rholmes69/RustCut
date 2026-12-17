@@ -814,7 +814,8 @@ total spent: ${:.3}", sb.dir.display(), sb.spent);
                 } else {
                     ""
                 };
-                // MV_SHEET_FULL_PROMPT replaces the person template (an animal, a prop).
+                // MV_SHEET_FULL_PROMPT replaces the person template (an animal, a prop, a location).
+                // MV_SHEET_ASPECT (default 16:9, e.g. 9:16) and MV_SHEET_KIND (the file name suffix, default character-sheet).
                 let prompt = std::env::var("MV_SHEET_FULL_PROMPT").unwrap_or_else(|_| {
                     format!(
                         "Photorealistic character reference sheet of one person, {name}: {look}.{face} Same person shown four times on a plain light-grey studio background: \
@@ -823,9 +824,11 @@ total spent: ${:.3}", sb.dir.display(), sb.spent);
                     )
                 });
                 let references = reference.iter().map(|p| (std::fs::read(p).expect("MV_SHEET_REF"), crate::ai::storyboard::mime_for(p))).collect();
-                let req = crate::ai::image_gen::ImageRequest { model: settings.image_model.clone(), prompt, aspect_ratio: Some("16:9".into()), resolution: None, transparent: false, references };
+                let aspect = std::env::var("MV_SHEET_ASPECT").unwrap_or_else(|_| "16:9".into());
+                let kind = std::env::var("MV_SHEET_KIND").unwrap_or_else(|_| "character-sheet".into());
+                let req = crate::ai::image_gen::ImageRequest { model: settings.image_model.clone(), prompt, aspect_ratio: Some(aspect), resolution: None, transparent: false, references };
                 let img = crate::ai::image_gen::generate(&client, &req).unwrap();
-                let path = crate::ai::image_gen::save(&img, &dir, &format!("{}-character-sheet", crate::ai::video_gen::slug(&name))).unwrap();
+                let path = crate::ai::image_gen::save(&img, &dir, &format!("{}-{kind}", crate::ai::video_gen::slug(&name))).unwrap();
                 println!("sheet: {} (${:.3})", path.display(), img.cost.unwrap_or(0.0));
             }
             "redraw" => {
