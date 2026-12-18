@@ -451,6 +451,10 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
         .default_width(if app.reshoot.split { 520.0 } else { 460.0 })
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
+            // Scroll when the content (still preview, accessory section…) is taller than
+            // the screen, so the buttons at the bottom stay reachable.
+            let max_h = (ctx.screen_rect().height() - 120.0).max(240.0);
+            egui::ScrollArea::vertical().id_salt("reshoot-body").max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
             let is_busy = busy(app);
             ui.label(format!("{} – {}  ({:.1} s)", widgets::format_short(c.start), widgets::format_short(c.end()), c.duration));
             match (&app.reshoot.src.storyboard, app.reshoot.src.shot) {
@@ -612,14 +616,13 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                     start_animate(app, ui.ctx(), m);
                 }
             }
+            });
         });
     if !open && !busy(app) {
         app.reshoot = ReshootUi::default();
     }
 }
 
-/// The "Break into shots" tab: shot length, the shot list (each with Copy buttons),
-/// the multi-shot prompt, then generation shot by shot or as one continuous clip.
 /// The "🕶 Add an accessory from a photo" section of the one-shot reshoot.
 fn accessory_ui(ui: &mut Ui, app: &mut EditorApp) {
     let cast = cast_names(app);
@@ -671,6 +674,8 @@ fn accessory_ui(ui: &mut Ui, app: &mut EditorApp) {
         });
 }
 
+/// The "Break into shots" tab: shot length, the shot list (each with Copy buttons),
+/// the multi-shot prompt, then generation shot by shot or as one continuous clip.
 fn breakdown_ui(ui: &mut Ui, app: &mut EditorApp, total: f64, is_busy: bool) {
     let ctx = ui.ctx().clone();
     ui.add_enabled_ui(!is_busy, |ui| {
