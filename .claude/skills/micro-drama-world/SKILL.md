@@ -22,7 +22,7 @@ Template (fill the brackets; the series aspect comes from `cast.json` or `bible.
 Wide, empty shot of [the location], no people, [the lighting], [vertical 9:16 | horizontal 16:9], photorealistic. Show the whole room so the doors, windows and furniture are all visible.
 ```
 ```bash
-cd /d/RustCut && env -u OPENROUTER_API_KEY MV_DIR="<series>/world" MV_STAGE=sheet MV_SHEET_NAME="<Location>" MV_SHEET_PROMPT=x MV_SHEET_ASPECT=9:16 MV_SHEET_KIND=location MV_SHEET_FULL_PROMPT="$(cat "<series>/world/<name>-prompt.txt")" cargo test --release --lib pipeline_music_video -- --ignored --nocapture 2>&1 | grep -E "sheet:|test result|panicked"
+cd "$(git rev-parse --show-toplevel)" && env -u OPENROUTER_API_KEY MV_DIR="<series>/world" MV_STAGE=sheet MV_SHEET_NAME="<Location>" MV_SHEET_PROMPT=x MV_SHEET_ASPECT=9:16 MV_SHEET_KIND=location MV_SHEET_FULL_PROMPT="$(cat "<series>/world/<name>-prompt.txt")" cargo test --release --lib pipeline_music_video -- --ignored --nocapture 2>&1 | grep -E "sheet:|test result|panicked"
 ```
 Use `MV_SHEET_ASPECT=16:9` for a horizontal series. It saves `<name>-location.png` in `world/`.
 

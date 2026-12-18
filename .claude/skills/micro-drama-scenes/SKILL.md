@@ -69,7 +69,7 @@ Write the prompt to a file:
 A single photorealistic still frame, vertical 9:16. The reference images in order: image 1 is Elena's character sheet and image 2 is Derek's character sheet: use their exact faces, hair and outfits, but draw one person in one pose, never the three-view sheet layout. Image 3 is the boardroom: keep the room exactly as it is. The shot: <camera and action>. Lighting: <lighting>. Only Elena and Derek appear. No text, no watermark.
 ```
 ```bash
-cd /d/RustCut && env -u OPENROUTER_API_KEY MV_DIR="<series>/epNN/stills" MV_STAGE=sheet MV_SHEET_NAME="s1 shot 1" MV_SHEET_PROMPT=x MV_SHEET_KIND=still MV_SHEET_ASPECT=9:16 MV_SHEET_REFS="<series>/cast/a.png;<series>/cast/b.png;<series>/world/c.png" MV_SHEET_FULL_PROMPT="$(cat "<series>/epNN/stills/s1-shot1-prompt.txt")" cargo test --release --lib pipeline_music_video -- --ignored --nocapture 2>&1 | grep -E "^sheet:|panicked|error"
+cd "$(git rev-parse --show-toplevel)" && env -u OPENROUTER_API_KEY MV_DIR="<series>/epNN/stills" MV_STAGE=sheet MV_SHEET_NAME="s1 shot 1" MV_SHEET_PROMPT=x MV_SHEET_KIND=still MV_SHEET_ASPECT=9:16 MV_SHEET_REFS="<series>/cast/a.png;<series>/cast/b.png;<series>/world/c.png" MV_SHEET_FULL_PROMPT="$(cat "<series>/epNN/stills/s1-shot1-prompt.txt")" cargo test --release --lib pipeline_music_video -- --ignored --nocapture 2>&1 | grep -E "^sheet:|panicked|error"
 ```
 It prints the saved path and the cost. Put each path in the shot's `stills`.
 

@@ -45,7 +45,7 @@ Write the prompt to a file, then draw it with the app's sheet stage. Template (f
 Character reference sheet of [the character's look]. Plain mid-grey background. Three views side by side: full body from the front, cropped at the chin so the face is not shown; full body from the back; and a close-up of the face. Same outfit and hair in every view, neutral expression, soft even studio lighting, photorealistic. No text or labels.
 ```
 ```bash
-cd /d/RustCut && env -u OPENROUTER_API_KEY MV_DIR="<series>/cast" MV_STAGE=sheet MV_SHEET_NAME="<Name>" MV_SHEET_PROMPT=x MV_SHEET_FULL_PROMPT="$(cat "<series>/cast/<name>-prompt.txt")" cargo test --release --lib pipeline_music_video -- --ignored --nocapture 2>&1 | grep -E "sheet:|test result|panicked"
+cd "$(git rev-parse --show-toplevel)" && env -u OPENROUTER_API_KEY MV_DIR="<series>/cast" MV_STAGE=sheet MV_SHEET_NAME="<Name>" MV_SHEET_PROMPT=x MV_SHEET_FULL_PROMPT="$(cat "<series>/cast/<name>-prompt.txt")" cargo test --release --lib pipeline_music_video -- --ignored --nocapture 2>&1 | grep -E "sheet:|test result|panicked"
 ```
 It prints `sheet: <path> ($0.0xx)` and saves `<name>-character-sheet.png` in `cast/`. The first build can take several minutes; later ones are quick. If it says there is no OpenRouter key, the key is missing in RustCut's AI settings.
 

@@ -178,7 +178,7 @@ Checked by reading the code and the settings file. No money was spent and no vid
 | Cost of one 15 s scene | Fast about $3.63, best about $4.55. |
 | Keys | The fal.ai key is set. **The ElevenLabs key is not usable:** the ElevenLabs field in `%APPDATA%\RustCut\ai.json` holds something that looks like a fal.ai key (with a line break inside it), and the environment variable is not set. Stock voices and `speak_line` cannot be tested until a real ElevenLabs key is entered. |
 | Character voices | No character-to-voice links are saved yet (`voices` is empty), which is fine for stock voices. |
-| Series folder | Default `C:\Users\rholmes\Videos\MicroDramas\<series>`. |
+| Series folder | Default `%USERPROFILE%\Videos\MicroDramas\<series>`. |
 
 **Pilot budget ($25), corporate revenge, 9:16:**
 
