@@ -17,7 +17,7 @@ Plan: `docs/specs/micro-drama-workflow.md`. This skill does no writing, drawing 
 - **Keep patient or private recordings out of the series folder and the chat.**
 
 ## Where things go
-One folder per series, default `C:\Users\rholmes\Videos\MicroDramas\<series-slug>\` (ask if the user wants it elsewhere):
+One folder per series, default `%USERPROFILE%\Videos\MicroDramas\<series-slug>\` (ask if the user wants it elsewhere):
 ```
 bible.md  episodes.md  story-notes.md  cast.json  state.json
 world\    ep01\script.md  ep01\scenes.json  ep01\stills\ clips\ audio\ prompts\

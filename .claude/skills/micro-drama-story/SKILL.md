@@ -8,7 +8,7 @@ description: Write the story side of a vertical AI micro-drama series for RustCu
 The writing stage of the micro-drama workflow (plan: `docs/specs/micro-drama-workflow.md`). Episodes are about one minute, vertical, and built to make the viewer want part two. Writing costs nothing but Claude usage: do not call any paid RustCut tool from this skill.
 
 ## Where things go
-One folder per series. Default `C:\Users\rholmes\Videos\MicroDramas\<series-slug>\`; ask if the user wants it elsewhere.
+One folder per series. Default `%USERPROFILE%\Videos\MicroDramas\<series-slug>\`; ask if the user wants it elsewhere.
 ```
 bible.md          the one-page series bible
 episodes.md       one line for each of the 20 episodes, with its cliffhanger

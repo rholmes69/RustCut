@@ -37,7 +37,7 @@ The track holds every line at its time on one silent track, because `reference_s
 
 ## 2. Dry run and quote (free)
 ```bash
-cd /d/RustCut && env -u OPENROUTER_API_KEY REF_DRY=1 REF_IMAGES="<the images line, as printed>" REF_PROMPT_FILE="<series>/epNN/prompts/sN.txt" REF_SECONDS=15 REF_MODEL=fast REF_ASPECT=9:16 REF_AUDIO="<series>/epNN/audio/sN-dialogue.mp3" cargo test --release --lib refshot_live -- --ignored --nocapture 2>&1 | sed -E 's/fal_[A-Za-z0-9_:-]+/[key]/g'
+cd "$(git rev-parse --show-toplevel)" && env -u OPENROUTER_API_KEY REF_DRY=1 REF_IMAGES="<the images line, as printed>" REF_PROMPT_FILE="<series>/epNN/prompts/sN.txt" REF_SECONDS=15 REF_MODEL=fast REF_ASPECT=9:16 REF_AUDIO="<series>/epNN/audio/sN-dialogue.mp3" cargo test --release --lib refshot_live -- --ignored --nocapture 2>&1 | sed -E 's/fal_[A-Za-z0-9_:-]+/[key]/g'
 ```
 It prints the tags, any warning (an image the prompt does not tag), and the estimate. Use `REF_ASPECT=16:9` for a horizontal series. The same call is available through the `reference_shot` tool with `dry_run: true` when the MCP server is connected and the project is open at the series' aspect (the tool takes its aspect from the open project).
 
