@@ -5,6 +5,7 @@
 use crate::ai::heygen::{self, Balance, Engine, Inputs, Options, Rendered};
 use crate::ai::lipsync::Placement;
 use crate::ai::motion_suggest;
+use crate::ai::performance_styles::{self as styles, Framing, Style};
 use crate::app::EditorApp;
 use crate::clip_export;
 use crate::model::Id;
@@ -34,6 +35,58 @@ pub struct HeygenUi {
     male: bool,
     /// Why the last ✨ Suggest picked its prompt.
     suggest_note: Option<String>,
+    /// Performance styles (built-in and the user's), loaded when the window opens.
+    styles: Vec<Style>,
+    /// The chosen style's name; `None` = the built-in genres.
+    style: Option<String>,
+    /// The shot is a medium shot (prompts with hands in frame are allowed).
+    medium: bool,
+    /// "➕ From YouTube…" section.
+    yt: YoutubeForm,
+}
+
+/// Making a new style from a YouTube music video.
+#[derive(Default)]
+struct YoutubeForm {
+    open: bool,
+    url: String,
+    look: String,
+    notes: String,
+    /// The estimate was shown once (the button asks twice).
+    armed: bool,
+    job: Option<Task<(Style, f64, PathBuf)>>,
+}
+
+/// Loads the styles again (after a new one is saved, or when the window opens).
+fn reload_styles(h: &mut HeygenUi) {
+    let (list, errors) = styles::load_all();
+    h.styles = list;
+    if h.style.as_ref().is_some_and(|n| !h.styles.iter().any(|s| &s.name == n)) {
+        h.style = None;
+    }
+    if !errors.is_empty() {
+        h.suggest_note = Some(format!("Some style files couldn't be read: {}", errors.join("; ")));
+    }
+}
+
+fn start_style_from_video(app: &mut EditorApp, ctx: &Context) {
+    let Some(key) = app.ai.settings.api_key() else {
+        app.notify_error(crate::ai::openrouter::NO_KEY);
+        app.ai.open_settings(ctx);
+        return;
+    };
+    let h = &mut app.heygen;
+    let (url, look, notes) = (h.yt.url.clone(), h.yt.look.clone(), h.yt.notes.clone());
+    let singer = if h.male { "male" } else { "female" };
+    h.yt.armed = false;
+    h.yt.job = Some(Task::spawn(ctx.clone(), move |_, report| {
+        report(0.2, "Gemini is watching the video…");
+        let client = crate::ai::openrouter::Client::new(key);
+        let (mut style, cost) = styles::from_video(&client, styles::VIDEO_MODEL, &url, singer, &look, &notes)?;
+        report(0.9, "Saving the style…");
+        let path = styles::save_new(&mut style)?;
+        Ok(Some((style, cost, path)))
+    }));
 }
 
 /// The first few words of a prompt, for the closed dropdown.
@@ -59,6 +112,10 @@ impl Default for HeygenUi {
             genre: 0,
             male: false,
             suggest_note: None,
+            styles: Vec::new(),
+            style: None,
+            medium: false,
+            yt: YoutubeForm::default(),
         }
     }
 }
@@ -77,6 +134,7 @@ pub fn open(app: &mut EditorApp, ctx: &Context, clip: Id) {
     h.image = None;
     h.armed = false;
     h.suggest_note = None;
+    reload_styles(h);
     refresh_balance(app, ctx);
 }
 
@@ -174,6 +232,23 @@ pub fn poll(app: &mut EditorApp, ctx: &Context) {
             _ => None,
         };
     }
+    if let Some(state) = app.heygen.yt.job.as_ref().and_then(Task::take_finished) {
+        app.heygen.yt.job = None;
+        match state {
+            TaskState::Done((style, cost, path)) => {
+                let h = &mut app.heygen;
+                reload_styles(h);
+                h.male = style.is_male();
+                h.style = Some(style.name.clone());
+                h.yt.open = false;
+                h.yt.url.clear();
+                h.suggest_note = Some(format!("New style \"{}\": {} prompts (${cost:.2}). Check its analysis against the video before relying on it.", style.name, style.prompts.len()));
+                app.notify(format!("🎭 Style \"{}\" saved (${cost:.2}): {}", style.name, path.display()));
+            }
+            TaskState::Failed(e) => app.notify_error(format!("New style from the video: {e}")),
+            _ => {}
+        }
+    }
     let Some(state) = app.heygen.job.as_ref().and_then(Task::take_finished) else {
         return;
     };
@@ -208,6 +283,144 @@ pub fn poll(app: &mut EditorApp, ctx: &Context) {
         }
         TaskState::Cancelled => app.notify("HeyGen: stopped waiting. A render that had already started may still finish (and be billed) at app.heygen.com"),
         _ => {}
+    }
+}
+
+/// Singer / Genre (built-in genres and performance styles) / Prompt, the shot size for
+/// styles, ✨ Suggest, and the "➕ From YouTube…" form.
+fn prompt_rows(ui: &mut egui::Ui, app: &mut EditorApp, c: &crate::model::Clip) {
+    let h = &mut app.heygen;
+    ui.horizontal(|ui| {
+        ui.label("Singer");
+        ComboBox::from_id_salt("heygen-singer").selected_text(if h.male { "Male" } else { "Female" }).show_ui(ui, |ui| {
+            ui.selectable_value(&mut h.male, false, "Female");
+            ui.selectable_value(&mut h.male, true, "Male");
+        });
+        // A style for the other singer doesn't apply.
+        if h.style.as_ref().is_some_and(|n| h.styles.iter().any(|s| &s.name == n && s.is_male() != h.male)) {
+            h.style = None;
+        }
+        let sets = heygen::motion_prompts(h.male);
+        ui.label("Genre");
+        let genre = h.genre.min(sets.len() - 1);
+        let shown = h.style.clone().map(|n| format!("🎭 {n}")).unwrap_or_else(|| sets[genre].0.to_string());
+        ComboBox::from_id_salt("heygen-genre").selected_text(shown).width(130.0).show_ui(ui, |ui| {
+            for (i, (name, _)) in sets.iter().enumerate() {
+                if ui.selectable_label(h.style.is_none() && h.genre == i, *name).clicked() {
+                    h.genre = i;
+                    h.style = None;
+                }
+            }
+            let mine: Vec<&Style> = h.styles.iter().filter(|s| s.is_male() == h.male).collect();
+            if !mine.is_empty() {
+                ui.separator();
+                for st in mine {
+                    let r = ui.selectable_label(h.style.as_deref() == Some(st.name.as_str()), format!("🎭 {}", st.name));
+                    let r = if st.description.is_empty() { r } else { r.on_hover_text(&st.description) };
+                    if r.clicked() {
+                        h.style = Some(st.name.clone());
+                    }
+                }
+            }
+        });
+        ui.label("Prompt");
+        let list: Vec<(String, String)> = match h.style.as_ref().and_then(|n| h.styles.iter().find(|s| &s.name == n)) {
+            Some(st) => st.prompts.iter().map(|p| (format!("{} · {} · {}", p.section, p.framing.label(), p.title), p.motion.clone())).collect(),
+            None => sets[genre].1.iter().map(|p| (short_prompt(p), p.to_string())).collect(),
+        };
+        let current = list.iter().position(|(_, m)| *m == h.opts.motion_prompt);
+        let shown = current.map(|i| format!("{}. {}", i + 1, short_prompt(&list[i].0))).unwrap_or_else(|| "Pick a prompt…".into());
+        ComboBox::from_id_salt("heygen-prompt").width(190.0).selected_text(shown).show_ui(ui, |ui| {
+            for (i, (label, motion)) in list.iter().enumerate() {
+                if ui.selectable_label(current == Some(i), format!("{}. {label}", i + 1)).on_hover_text(motion).clicked() {
+                    h.opts.motion_prompt = motion.clone();
+                }
+            }
+        });
+    });
+    ui.horizontal(|ui| {
+        let style = app.heygen.style.clone();
+        if style.is_some() {
+            let h = &mut app.heygen;
+            ui.label("Shot");
+            ui.radio_value(&mut h.medium, false, "Close-up").on_hover_text("Chest-up or closer: prompts with raised hands or open arms are skipped");
+            ui.radio_value(&mut h.medium, true, "Medium").on_hover_text("Waist up or wider: both hands in frame");
+        }
+        if ui.button("✨ Suggest").on_hover_text("Pick the best-fit prompt from the section and loudness under this shot, the song's tempo and its lyrics (free)").clicked() {
+            let span = clip_export::audio_span(c, app.project.duration(), app.heygen.min_seconds);
+            let span = (span.start, span.start + span.seconds);
+            let h = &mut app.heygen;
+            match style.as_ref().and_then(|n| h.styles.iter().find(|s| &s.name == n)) {
+                Some(st) => {
+                    let framing = if h.medium { Framing::Medium } else { Framing::CloseUp };
+                    match styles::suggest(&app.project, c.id, span, st, framing) {
+                        Some((pick, _)) => {
+                            h.opts.motion_prompt = st.prompts[pick.prompt].motion.clone();
+                            h.suggest_note = Some(pick.reason);
+                        }
+                        None => h.suggest_note = Some(format!("\"{}\" has no close-up prompts: switch Shot to Medium", st.name)),
+                    }
+                }
+                None => {
+                    let s = motion_suggest::suggest(&app.project, c.id, span);
+                    h.genre = s.genre;
+                    h.opts.motion_prompt = heygen::motion_prompts(h.male)[s.genre].1[s.prompt].to_string();
+                    h.suggest_note = Some(s.reason);
+                }
+            }
+        }
+        let h = &mut app.heygen;
+        if ui.small_button("➕ From YouTube…").on_hover_text("Make a new style from a music video: Gemini watches it and writes 10 prompts (paid, about 15¢)").clicked() {
+            h.yt.open = !h.yt.open;
+        }
+        if ui.small_button("📂 Styles").on_hover_text("Open the folder with your style files").clicked() {
+            match styles::ensure_user_dir() {
+                Ok(d) => crate::ui::library::reveal(&d.join("README.txt")),
+                Err(e) => app.notify_error(format!("Couldn't make the styles folder: {e}")),
+            }
+        }
+    });
+    if let Some(n) = &app.heygen.suggest_note {
+        ui.label(widgets::dim(n).small());
+    }
+    youtube_form(ui, app);
+}
+
+fn youtube_form(ui: &mut egui::Ui, app: &mut EditorApp) {
+    if !app.heygen.yt.open {
+        return;
+    }
+    if let Some(job) = &app.heygen.yt.job {
+        let text = job.progress().map(|(_, t)| t).unwrap_or_else(|| "Working…".into());
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(text);
+        });
+        return;
+    }
+    let mut go = false;
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        let h = &mut app.heygen;
+        ui.label(RichText::new("New style from a music video").strong());
+        ui.add(TextEdit::singleline(&mut h.yt.url).desired_width(430.0).hint_text("YouTube link, e.g. https://www.youtube.com/watch?v=…"));
+        ui.add(TextEdit::multiline(&mut h.yt.look).desired_rows(2).desired_width(430.0).hint_text("Your artist's look (optional), e.g. Aishyla: long dark-brown wavy hair with caramel highlights, small gold hoops…"));
+        ui.add(TextEdit::singleline(&mut h.yt.notes).desired_width(430.0).hint_text("Notes for the director (optional), e.g. focus on the chorus, softer than the original"));
+        let ok = styles::youtube_id(&h.yt.url).is_some();
+        if !h.yt.url.trim().is_empty() && !ok {
+            ui.label(RichText::new("That doesn't look like a YouTube video link.").color(crate::ui::theme::DANGER).small());
+        }
+        ui.label(widgets::dim(format!(
+            "For a {} singer (the Singer list above). Gemini watches the video and writes 10 prompts, which are saved to your styles folder. About ${:.2} for a 4-minute video; the real charge is shown afterwards. Only the performance style is copied: the prompts never name the singer or song.",
+            if h.male { "male" } else { "female" },
+            styles::estimate_usd(4.0)
+        )).small());
+        let label = if h.yt.armed { format!("Click again to spend about ${:.2}", styles::estimate_usd(4.0)) } else { "🎭 Make the style".into() };
+        if ui.add_enabled(ok, Button::new(label)).clicked() {
+            if h.yt.armed { go = true } else { h.yt.armed = true }
+        }
+    });
+    if go {
+        start_style_from_video(app, ui.ctx());
     }
 }
 
@@ -371,45 +584,7 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                         ui.checkbox(&mut h.opts.fast, "Fast tier (2× price)");
                     }
                 });
-                ui.horizontal(|ui| {
-                    ui.label("Singer");
-                    ComboBox::from_id_salt("heygen-singer").selected_text(if h.male { "Male" } else { "Female" }).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut h.male, false, "Female");
-                        ui.selectable_value(&mut h.male, true, "Male");
-                    });
-                    let sets = heygen::motion_prompts(h.male);
-                    ui.label("Genre");
-                    let genre = h.genre.min(sets.len() - 1);
-                    ComboBox::from_id_salt("heygen-genre").selected_text(sets[genre].0).show_ui(ui, |ui| {
-                        for (i, (name, _)) in sets.iter().enumerate() {
-                            ui.selectable_value(&mut h.genre, i, *name);
-                        }
-                    });
-                    ui.label("Prompt");
-                    let prompts = &sets[h.genre.min(sets.len() - 1)].1;
-                    let current = prompts.iter().position(|p| *p == h.opts.motion_prompt);
-                    let shown = current.map(|i| format!("{}. {}", i + 1, short_prompt(prompts[i]))).unwrap_or_else(|| "Pick a prompt…".into());
-                    ComboBox::from_id_salt("heygen-prompt").width(200.0).selected_text(shown).show_ui(ui, |ui| {
-                        for (i, p) in prompts.iter().enumerate() {
-                            if ui.selectable_label(current == Some(i), format!("{}. {p}", i + 1)).clicked() {
-                                h.opts.motion_prompt = p.to_string();
-                            }
-                        }
-                    });
-                });
-                ui.horizontal(|ui| {
-                    if ui.button("✨ Suggest").on_hover_text("Pick the best-fit genre and prompt from the song's tempo, the section and loudness under this shot, and its lyrics (free)").clicked() {
-                        let span = clip_export::audio_span(&c, app.project.duration(), app.heygen.min_seconds);
-                        let s = motion_suggest::suggest(&app.project, c.id, (span.start, span.start + span.seconds));
-                        let h = &mut app.heygen;
-                        h.genre = s.genre;
-                        h.opts.motion_prompt = heygen::motion_prompts(h.male)[s.genre].1[s.prompt].to_string();
-                        h.suggest_note = Some(s.reason);
-                    }
-                    if let Some(n) = &app.heygen.suggest_note {
-                        ui.label(widgets::dim(n).small());
-                    }
-                });
+                prompt_rows(ui, app, &c);
                 let h = &mut app.heygen;
                 ui.add(TextEdit::singleline(&mut h.opts.motion_prompt).desired_width(450.0).hint_text("Motion prompt (optional), e.g. sings with feeling, eyes closing on the long notes"));
 

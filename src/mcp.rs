@@ -182,6 +182,8 @@ impl<W: Write> Server<W> {
             "lip_sync" => self.lip_sync(a),
             "lip_sync_still" => self.lip_sync_still(a, progress.clone()),
             "heygen_lip_sync" => self.heygen_lip_sync(a, progress.clone()),
+            "suggest_motion_prompt" => self.suggest_motion_prompt(a),
+            "performance_style_from_video" => self.performance_style_from_video(a),
             "detect_faces" => self.detect_faces(a),
             "lipsync_takes" => self.lipsync_takes(a),
             "lipsync_check" => self.lipsync_check(a),
@@ -2345,6 +2347,87 @@ impl<W: Write> Server<W> {
 
     /// HeyGen Avatar IV / Avatar 6: the clip's face sings the song under it; the video goes
     /// back over the clip, muted, as a take.
+    /// The best-fit lip-sync motion prompt for a clip, from a performance style or the
+    /// built-in genres (free): the HeyGen motion prompt and the Seedance direction with the
+    /// clip's lyrics filled in.
+    fn suggest_motion_prompt(&mut self, a: &Value) -> Result<Vec<Value>> {
+        use crate::ai::{heygen, motion_suggest, performance_styles as ps};
+        let clip = req_id(a, "clip_id")?;
+        let c = self.project.clip(clip).cloned().ok_or_else(|| anyhow!("no clip {clip}"))?;
+        let min = opt_f64(a, "min_audio_seconds")?.unwrap_or(crate::clip_export::HEYGEN_MIN_SECONDS);
+        let span = crate::clip_export::audio_span(&c, self.project.duration(), min);
+        let span = (span.start, span.start + span.seconds);
+        let male = opt_str(a, "singer")?.is_some_and(|s| s.eq_ignore_ascii_case("male"));
+        let framing = match opt_str(a, "framing")? {
+            Some(f) if f.eq_ignore_ascii_case("medium") => ps::Framing::Medium,
+            Some(f) if f.eq_ignore_ascii_case("close-up") || f.eq_ignore_ascii_case("closeup") => ps::Framing::CloseUp,
+            Some(f) => bail!("framing must be close-up or medium, not {f}"),
+            None => ps::Framing::CloseUp,
+        };
+        let (all, errors) = ps::load_all();
+        let names: Vec<Value> = all.iter().map(|s| json!({ "name": s.name, "singer": s.singer, "prompts": s.prompts.len(), "builtin": s.builtin, "description": s.description })).collect();
+        let out = match opt_str(a, "style")? {
+            Some(name) => {
+                let st = all.iter().find(|s| s.name.eq_ignore_ascii_case(name)).ok_or_else(|| anyhow!("no style named {name:?}; see `styles` in a call without style"))?;
+                let (pick, sig) = ps::suggest(&self.project, clip, span, st, framing).ok_or_else(|| anyhow!("{:?} has no prompt for a {} shot; try framing=medium", st.name, framing.label()))?;
+                let p = &st.prompts[pick.prompt];
+                json!({
+                    "style": st.name, "title": p.title, "section": p.section, "intensity": p.intensity, "framing": p.framing.label(),
+                    "motion_prompt": p.motion,
+                    "seedance_direction": ps::fill_direction(&p.direction, &sig.lyrics),
+                    "scene": st.scene_for(framing),
+                    "lyrics": sig.lyrics, "reason": pick.reason,
+                    "hint": "motion_prompt goes to heygen_lip_sync; seedance_direction to performance_shot's direction or reference_shot's prompt; scene to a keyframe or reshoot_clip. Check the framing with detect_faces (a face height of 0.25 of the frame or more is a close-up).",
+                })
+            }
+            None => {
+                let sg = motion_suggest::suggest(&self.project, clip, span);
+                json!({
+                    "genre": heygen::motion_prompts(male)[sg.genre].0,
+                    "motion_prompt": heygen::motion_prompts(male)[sg.genre].1[sg.prompt],
+                    "reason": sg.reason,
+                    "styles": names,
+                    "hint": "Pass style (one of `styles`) for a performance style's prompt and Seedance direction.",
+                })
+            }
+        };
+        let mut out = out;
+        if !errors.is_empty() {
+            out["style_file_errors"] = json!(errors);
+        }
+        Ok(text_json(&out))
+    }
+
+    /// Watches a YouTube music video (Gemini through OpenRouter, paid ≈ 15¢) and saves a new
+    /// performance style of 10 lip-sync prompts to the user's styles folder.
+    fn performance_style_from_video(&mut self, a: &Value) -> Result<Vec<Value>> {
+        use crate::ai::performance_styles as ps;
+        let url = req_str(a, "url")?;
+        let id = ps::youtube_id(url).ok_or_else(|| anyhow!("not a YouTube video link: {url}"))?;
+        let singer = opt_str(a, "singer")?.unwrap_or("female");
+        if !["female", "male"].contains(&singer.to_lowercase().as_str()) {
+            bail!("singer must be female or male");
+        }
+        let minutes = opt_f64(a, "minutes")?.unwrap_or(4.0);
+        let model = opt_str(a, "model")?.unwrap_or(ps::VIDEO_MODEL).to_string();
+        if a["dry_run"].as_bool() == Some(true) {
+            return Ok(text_json(&json!({
+                "video": ps::watch_url(&id), "model": model, "estimated_usd": (ps::estimate_usd(minutes) * 100.0).round() / 100.0,
+                "saves_to": ps::user_dir().display().to_string(),
+                "note": "Run again without dry_run to spend it. The prompts copy only the performance style; they never name the singer or song.",
+            })));
+        }
+        let (_, client) = self.ai_client()?;
+        let (mut style, cost) = ps::from_video(&client, &model, url, singer, opt_str(a, "look")?.unwrap_or(""), opt_str(a, "notes")?.unwrap_or(""))?;
+        let path = ps::save_new(&mut style)?;
+        Ok(text_json(&json!({
+            "style": style.name, "singer": style.singer, "path": path.display().to_string(), "cost_usd": (cost * 10000.0).round() / 10000.0,
+            "analysis": style.analysis,
+            "prompts": style.prompts.iter().map(|p| json!({ "title": p.title, "section": p.section, "intensity": p.intensity, "framing": p.framing.label(), "motion": p.motion })).collect::<Vec<_>>(),
+            "hint": "Check the analysis against the video before relying on the style. It now appears in the HeyGen window's Genre list and in suggest_motion_prompt.",
+        })))
+    }
+
     fn heygen_lip_sync(&mut self, a: &Value, progress: Option<Value>) -> Result<Vec<Value>> {
         use crate::ai::heygen::{self, Engine, Options};
         let clip = req_id(a, "clip_id")?;
@@ -3254,6 +3337,22 @@ fn tool_definitions() -> Vec<Value> {
             "place": { "type": "string", "enum": ["replace", "above"], "description": "Replace the shot (default) or put the result on the track above" },
             "dry_run": boolean("Only report the span, estimate and wallet balance"),
         }), &["clip_id"], edit.clone()),
+        tool("suggest_motion_prompt", "Suggest a lip-sync motion prompt", "Free: the best-fit lip-sync motion prompt for a clip from the section and loudness under it, the song's tempo and its lyrics. With style (a performance style from the library), also the Seedance acting direction with the clip's lyrics filled in and the style's locked scene block. Without style, a built-in genre prompt plus the list of styles.", json!({
+            "clip_id": int("The shot to lip-sync"),
+            "style": string("A performance style's name (from `styles`); omit for the built-in genres"),
+            "singer": { "type": "string", "enum": ["female", "male"], "description": "For the built-in genres (default female)" },
+            "framing": { "type": "string", "enum": ["close-up", "medium"], "description": "The shot's size: close-up skips prompts with raised hands or open arms (default close-up)" },
+            "min_audio_seconds": num("The audio span to read lyrics over (default 10, as HeyGen)"),
+        }), &["clip_id"], ro.clone()),
+        tool("performance_style_from_video", "New performance style from a music video", "Paid (OpenRouter, Gemini watches the video, about 15 cents for 4 minutes): analyses the lead singer's performance in a YouTube music video and saves a new performance style of 10 lip-sync prompts (verse, chorus, bridge; HeyGen motion prompts and Seedance directions) to the user's styles folder. Always dry_run first and ask before spending.", json!({
+            "url": string("YouTube video link"),
+            "singer": { "type": "string", "enum": ["female", "male"], "description": "Who the prompts are for (default female)" },
+            "look": string("The user's artist's look for the scene block, word for word (optional)"),
+            "notes": string("Extra direction for the analysis (optional)"),
+            "minutes": num("The video's length, for the estimate (default 4)"),
+            "model": string("A video-capable OpenRouter model (default ~google/gemini-flash-latest)"),
+            "dry_run": boolean("Only report the estimate"),
+        }), &["url"], json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })),
         tool("export_character_sheets", "Export character sheets", "Lists the project's character sheets and reference photos (from its storyboards' cast, and images next to the project named <name>-character-sheet / <name>-reference / <cast name>-sheet). With output_dir, copies them there as \"<Name> - character sheet.png\" / \"<Name> - reference photo.png\".", json!({
             "output_dir": string("Absolute folder to copy them into (created if missing). Omit to only list them"),
         }), &[], edit.clone()),
@@ -3657,7 +3756,7 @@ pub const COPILOT_TOOLS: &[&str] = &[
     "add_visualizer", "audio_react", "best_section", "measure_loudness", "set_transition",
     "apply_motion_preset", "export_srt", "export_lrc", "cost_report",
     "list_scene_todos", "add_scene_todo", "update_scene_todo", "delete_scene_todo", "brand_kit", "add_brand_asset",
-    "social_assets", "social_copy", "pick_frames",
+    "social_assets", "social_copy", "pick_frames", "suggest_motion_prompt",
 ];
 
 /// Why the Copilot may not run this call (paid options of otherwise free tools).
@@ -3760,7 +3859,7 @@ mod tests {
         assert!(s.handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let r = call(&mut s, 3, "tools/list", json!({}));
         let tools = r["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 78);
+        assert_eq!(tools.len(), 80);
         assert!(tools.iter().all(|t| t["inputSchema"]["type"] == "object"));
         assert_eq!(call(&mut s, 4, "ping", json!({}))["result"], json!({}));
     }
@@ -4065,6 +4164,23 @@ mod tests {
         assert!(err && msg.contains("between"));
         let (err, msg) = tool_call(&mut s, "auto_duck", json!({}));
         assert!(err && msg.contains("No voice clips"), "{msg}");
+    }
+
+    #[test]
+    fn motion_prompt_tools() {
+        let mut s = Server::new(Vec::new());
+        tool_call(&mut s, "add_text", json!({ "content": "Heaven sent you to me", "start": 0.0, "track_index": null }));
+        let clip = s.project.tracks[0].clips[0].id;
+        let (err, out) = tool_call(&mut s, "suggest_motion_prompt", json!({ "clip_id": clip }));
+        assert!(!err && out.contains("motion_prompt") && out.contains("Heartfelt soul belter"), "{out}");
+        let (err, out) = tool_call(&mut s, "suggest_motion_prompt", json!({ "clip_id": clip, "style": "heartfelt soul belter", "framing": "close-up" }));
+        assert!(!err && out.contains("seedance_direction") && out.contains("Heaven sent you to me") && out.contains("\"framing\": \"close-up\""), "{out}");
+        let (err, msg) = tool_call(&mut s, "suggest_motion_prompt", json!({ "clip_id": clip, "style": "nope" }));
+        assert!(err && msg.contains("no style"), "{msg}");
+        let (err, out) = tool_call(&mut s, "performance_style_from_video", json!({ "url": "https://youtu.be/POkQXeTv7-4?si=x", "dry_run": true }));
+        assert!(!err && out.contains("watch?v=POkQXeTv7-4") && out.contains("estimated_usd"), "{out}");
+        let (err, msg) = tool_call(&mut s, "performance_style_from_video", json!({ "url": "https://vimeo.com/1", "dry_run": true }));
+        assert!(err && msg.contains("YouTube"), "{msg}");
     }
 
     #[test]
