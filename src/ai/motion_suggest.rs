@@ -74,6 +74,18 @@ pub fn suggest(project: &Project, clip: Id, span: (f64, f64)) -> Suggestion {
     choose(&signals(project, clip, span))
 }
 
+/// How big the movement should be for the section under the clip: 1 small, 2 medium, 3 big.
+pub fn target_intensity(s: &Signals) -> u8 {
+    let loud = s.energy.unwrap_or(0.6);
+    match s.section.as_deref() {
+        Some("chorus") => if loud >= 0.7 { 3 } else { 2 },
+        Some("intro") | Some("outro") | Some("break") => 1,
+        Some("bridge") => 2,
+        Some(_) => if loud >= 0.8 { 2 } else { 1 },
+        None => 2,
+    }
+}
+
 pub fn choose(s: &Signals) -> Suggestion {
     let text = s.lyrics.to_lowercase();
     let words: Vec<&str> = text.split(|ch: char| !ch.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
@@ -109,13 +121,7 @@ pub fn choose(s: &Signals) -> Suggestion {
     let genre = (0..5).max_by(|&a, &b| score[a].total_cmp(&score[b]).then(b.cmp(&a))).unwrap_or(0);
 
     // How big the movement should be: the section and its loudness.
-    let target: u8 = match s.section.as_deref() {
-        Some("chorus") => if loud >= 0.7 { 3 } else { 2 },
-        Some("intro") | Some("outro") | Some("break") => 1,
-        Some("bridge") => 2,
-        Some(_) => if loud >= 0.8 { 2 } else { 1 },
-        None => 2,
-    };
+    let target = target_intensity(s);
     let mut prompt = (0..5).min_by_key(|&i| (INTENSITY[genre][i].abs_diff(target), i)).unwrap_or(0);
     // A lyric about the heart gets the hand-on-heart prompt when it fits the size.
     if words.contains(&"heart") {
