@@ -162,13 +162,13 @@ pub fn multishot_models(models: &[VideoModel], total: f64) -> Vec<VideoModel> {
     models.iter().filter(|m| m.first_frame && m.generates() && m.durations.iter().any(|&d| d as f64 >= total - 0.01)).cloned().collect()
 }
 
-fn multishot_request(frame: &Path, prompt: &str, m: &VideoModel, total: f64, aspect: Aspect) -> Result<GenRequest> {
+fn multishot_request(frame: &Path, prompt: &str, m: &VideoModel, total: f64, aspect: Aspect, res: &str) -> Result<GenRequest> {
     let (cw, ch) = aspect.size_for(1080);
     Ok(GenRequest {
         model: m.id.clone(),
         prompt: prompt.trim().to_string(),
         duration: m.pick_duration(total),
-        resolution: m.default_resolution(),
+        resolution: m.resolution_for(res),
         aspect_ratio: m.pick_aspect(cw as f64, ch as f64),
         generate_audio: false,
         first_frame: Some((std::fs::read(frame)?, crate::ai::storyboard::mime_for(frame))),
@@ -176,19 +176,20 @@ fn multishot_request(frame: &Path, prompt: &str, m: &VideoModel, total: f64, asp
     })
 }
 
-pub fn estimate_multishot(m: &VideoModel, total: f64, aspect: Aspect) -> Option<f64> {
+/// `res` is the resolution preference ("" = default, "480p" = cheapest).
+pub fn estimate_multishot(m: &VideoModel, total: f64, aspect: Aspect, res: &str) -> Option<f64> {
     let (cw, ch) = aspect.size_for(1080);
-    video_gen::estimate_cost(m, m.pick_duration(total), &m.default_resolution(), &m.pick_aspect(cw as f64, ch as f64), false, true).map(|(c, _)| c)
+    video_gen::estimate_cost(m, m.pick_duration(total), &m.resolution_for(res), &m.pick_aspect(cw as f64, ch as f64), false, true).map(|(c, _)| c)
 }
 
 /// Generates the whole run as ONE clip from the multi-shot prompt, starting on the
 /// first shot's still. `Ok(None)` if cancelled.
 #[allow(clippy::too_many_arguments)]
-pub fn generate_multishot(client: &Client, frame: &Path, prompt: &str, m: &VideoModel, total: f64, aspect: Aspect, dir: &Path, cancel: &AtomicBool, report: &mut dyn FnMut(f32, &str)) -> Result<Option<Generated>> {
+pub fn generate_multishot(client: &Client, frame: &Path, prompt: &str, m: &VideoModel, total: f64, aspect: Aspect, res: &str, dir: &Path, cancel: &AtomicBool, report: &mut dyn FnMut(f32, &str)) -> Result<Option<Generated>> {
     if !m.first_frame {
         bail!("{} can't start from an image; pick an image-to-video model", m.id);
     }
-    let req = multishot_request(frame, prompt, m, total, aspect)?;
+    let req = multishot_request(frame, prompt, m, total, aspect, res)?;
     let out = video_gen::generate(client, &req, dir, "multishot-video", cancel, report)?;
     if let Some(g) = &out {
         crate::economics::link(&g.path, frame);
@@ -322,7 +323,7 @@ mod tests {
         assert_eq!(multishot_models(&models, 5.0).len(), 2);
         let seedance = models.iter().find(|m| m.id == "bytedance/seedance-2.0-fast").unwrap();
         assert_eq!(seedance.pick_duration(11.2), 12);
-        let est = estimate_multishot(seedance, 11.2, Aspect::Landscape).unwrap();
+        let est = estimate_multishot(seedance, 11.2, Aspect::Landscape, "").unwrap();
         assert!((est - 1.44).abs() < 0.01, "12 s × 12¢, got {est}");
     }
 

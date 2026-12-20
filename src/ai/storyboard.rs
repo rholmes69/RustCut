@@ -91,6 +91,10 @@ pub struct Storyboard {
     /// its description names, so several recurring characters keep their likeness.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cast: Vec<CastMember>,
+    /// Video resolution for animating the shots ("" = the model's default, 720p; "480p" costs
+    /// about half). Reshoots and shot breakdowns made from this storyboard use it too.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub resolution: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -296,6 +300,7 @@ pub fn parse_plan(v: &Value, brief: &str, seconds: f64, aspect: Aspect) -> Resul
         fresh_analysis: None,
         character: None,
         cast: Vec::new(),
+        resolution: String::new(),
     })
 }
 
@@ -500,7 +505,7 @@ pub fn motion_prompt(sb: &Storyboard, i: usize) -> String {
 pub fn estimate_video_cost(sb: &Storyboard, shots: &[usize], m: &VideoModel, audio: bool) -> Option<(f64, bool)> {
     let (cw, ch) = sb.aspect.size_for(1080);
     let aspect = m.pick_aspect(cw as f64, ch as f64);
-    let res = m.default_resolution();
+    let res = m.resolution_for(&sb.resolution);
     let mut total = 0.0;
     let mut rough = false;
     for &i in shots {
@@ -530,7 +535,7 @@ pub fn animate_shot(
         model: m.id.clone(),
         prompt: motion_prompt(sb, i),
         duration: m.pick_duration(sb.shots[i].seconds),
-        resolution: m.default_resolution(),
+        resolution: m.resolution_for(&sb.resolution),
         aspect_ratio: m.pick_aspect(cw as f64, ch as f64),
         generate_audio: audio && m.audio != Some(false),
         first_frame: Some((std::fs::read(frame)?, mime_for(frame))),

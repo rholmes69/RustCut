@@ -441,6 +441,7 @@ pub fn plan_cast(
         fresh_analysis: fresh.map(|a| (media, a)),
         character: None,
         cast: cast.to_vec(),
+        resolution: String::new(),
     };
     sb.save()?;
     Ok(sb)
@@ -774,6 +775,10 @@ total spent: ${:.3}", sb.dir.display(), sb.spent);
                     }
                     Ok(still) => {
                         sb.shots[0].frame = Some(still.into());
+                        // MV_RES=480p animates at about half the price.
+                        if let Ok(r) = std::env::var("MV_RES") {
+                            sb.resolution = r;
+                        }
                         let model_id = std::env::var("MV_VIDEO_MODEL").unwrap_or_else(|_| "x-ai/grok-imagine-video-1.5-lite".into());
                         let m = crate::ai::video_gen::list_models(&client).unwrap().into_iter().find(|m| m.id == model_id).expect("video model");
                         println!("estimate: {:?}", crate::ai::reshoot::estimate_animation(&sb, &m));
@@ -791,7 +796,7 @@ total spent: ${:.3}", sb.dir.display(), sb.spent);
                 let m = crate::ai::video_gen::list_models(&client).unwrap().into_iter().find(|m| m.id == model_id).expect("video model");
                 let p = Project::load(&project_path).unwrap();
                 let (w, h) = p.aspect.size_for(720);
-                let (duration, resolution, aspect) = (m.pick_duration(seconds), "720p".to_string(), m.pick_aspect(w as f64, h as f64));
+                let (duration, resolution, aspect) = (m.pick_duration(seconds), m.resolution_for(&std::env::var("MV_RES").unwrap_or_default()), m.pick_aspect(w as f64, h as f64));
                 println!("{model_id} · {duration} s · {resolution} · {aspect} · estimate {:?}", crate::ai::video_gen::estimate_cost(&m, duration, &resolution, &aspect, false, false));
                 if std::env::var("MV_DRY").is_ok() {
                     return;
@@ -867,6 +872,10 @@ total spent: ${:.3}", sb.dir.display(), sb.spent);
                 let mut sb = crate::ai::storyboard::Storyboard::load(&sb_path).unwrap();
                 for s in sb.shots.iter_mut().filter(|s| s.frame.is_some()) {
                     s.approved = true;
+                }
+                // MV_RES=480p animates the new shots at about half the price (saved in the storyboard).
+                if let Ok(r) = std::env::var("MV_RES") {
+                    sb.resolution = r;
                 }
                 let model_id = std::env::var("MV_VIDEO_MODEL").unwrap_or_else(|_| "x-ai/grok-imagine-video-1.5-lite".into());
                 let m = crate::ai::video_gen::list_models(&client).unwrap().into_iter().find(|m| m.id == model_id).expect("video model");
@@ -997,7 +1006,7 @@ total spent: ${:.3}", sb.dir.display(), sb.spent);
         let slots = o.drafts.iter().zip(&o.shot_of).map(|(d, &shot)| Slot { start: d.start, end: d.end, shot, section: d.section.clone(), lyric: String::new() }).collect();
         let sb = Storyboard {
             brief: String::new(), aspect: crate::model::Aspect::Portrait, title: "t".into(), style: String::new(), script: String::new(),
-            music: String::new(), shots, dir: std::env::temp_dir(), spent: 0.0, slots, song_clip: Some(song), fresh_analysis: None, character: None, cast: Vec::new(),
+            music: String::new(), shots, dir: std::env::temp_dir(), spent: 0.0, slots, song_clip: Some(song), fresh_analysis: None, character: None, cast: Vec::new(), resolution: String::new(),
         };
         let gen = |path: &str, d: f64| Generated { path: path.into(), info: ProbeInfo { kind: MediaKind::Video, duration: d, width: 720, height: 1280, fps: 24.0, has_audio: false }, cost: None, job_id: String::new() };
         // Shot 0 is 6 s (room to vary), shot 1 only 3 s (must be slowed to fill 4 s).
@@ -1024,7 +1033,7 @@ total spent: ${:.3}", sb.dir.display(), sb.spent);
         let slots = o.drafts.iter().zip(&o.shot_of).map(|(d, &shot)| Slot { start: d.start, end: d.end, shot, section: d.section.clone(), lyric: String::new() }).collect();
         let sb = Storyboard {
             brief: String::new(), aspect: crate::model::Aspect::Landscape, title: "t".into(), style: String::new(), script: String::new(),
-            music: String::new(), shots, dir: dir.clone(), spent: 0.0, slots, song_clip: Some(song), fresh_analysis: None, character: None, cast: Vec::new(),
+            music: String::new(), shots, dir: dir.clone(), spent: 0.0, slots, song_clip: Some(song), fresh_analysis: None, character: None, cast: Vec::new(), resolution: String::new(),
         };
         let gen = |name: &str| Generated { path: dir.join(name), info: ProbeInfo { kind: MediaKind::Video, duration: 5.0, width: 1280, height: 720, fps: 24.0, has_audio: false }, cost: None, job_id: String::new() };
         assemble(&mut p, &sb, &[(0, gen("a.mp4")), (1, gen("b.mp4"))]);

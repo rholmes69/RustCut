@@ -44,6 +44,28 @@ impl VideoModel {
             .unwrap_or_else(|| "720p".into())
     }
 
+    /// The resolution to use for a preference ("" = the default, 720p): the preference when the
+    /// model has it; for "480p" (the money saver) the model's smallest size when it hasn't.
+    pub fn resolution_for(&self, pref: &str) -> String {
+        let pref = pref.trim();
+        if pref.is_empty() {
+            return self.default_resolution();
+        }
+        if let Some(r) = self.resolutions.iter().find(|x| x.eq_ignore_ascii_case(pref)) {
+            return r.clone();
+        }
+        if pref.eq_ignore_ascii_case("480p") {
+            let short = |r: &String| {
+                let (w, h) = pixel_size(r, "16:9");
+                w.min(h)
+            };
+            if let Some(r) = self.resolutions.iter().min_by_key(|r| short(r)) {
+                return r.clone();
+            }
+        }
+        self.default_resolution()
+    }
+
     /// The supported duration closest to (and preferably not below) `wanted`.
     pub fn pick_duration(&self, wanted: f64) -> u32 {
         let mut d = self.durations.clone();
@@ -113,6 +135,14 @@ pub fn parse_models(v: &Value) -> Vec<VideoModel> {
 
 pub fn list_models(client: &Client) -> Result<Vec<VideoModel>> {
     Ok(parse_models(&client.get_json("/videos/models")?).into_iter().filter(VideoModel::generates).collect())
+}
+
+/// The video resolution choices offered for animating shots: (setting, label).
+pub const RESOLUTION_CHOICES: [(&str, &str); 4] = [("", "Auto (720p)"), ("480p", "480p · about half the price"), ("720p", "720p"), ("1080p", "1080p")];
+
+/// The label for a resolution setting.
+pub fn resolution_label(pref: &str) -> &'static str {
+    RESOLUTION_CHOICES.iter().find(|(k, _)| k.eq_ignore_ascii_case(pref.trim())).map_or("Auto (720p)", |(_, l)| l)
 }
 
 /// Approximate output size for a resolution label and aspect ratio.
@@ -565,5 +595,36 @@ mod tests {
         std::fs::write(dir.join("a.mp4"), b"x").unwrap();
         assert_eq!(unique_path(&dir, "a", "mp4").file_name().unwrap(), "a-2.mp4");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn picks_the_resolution_for_a_preference() {
+        let m = models();
+        let get = |id: &str| m.iter().find(|x| x.id == id).unwrap();
+        let grok = get("x-ai/grok-imagine-video-1.5-lite");
+        assert_eq!(grok.resolution_for("480p"), "480p");
+        assert_eq!(grok.resolution_for(""), "720p");
+        assert_eq!(grok.resolution_for("1080p"), "1080p");
+        let wan = get("alibaba/wan-2.6");
+        assert_eq!(wan.resolution_for("480p"), "720p", "no 480p: its smallest size");
+        assert_eq!(wan.resolution_for("4K"), "720p", "unsupported: the default");
+        let (c480, _) = estimate_cost(grok, 5, &grok.resolution_for("480p"), "16:9", false, true).unwrap();
+        let (c720, _) = estimate_cost(grok, 5, &grok.resolution_for(""), "16:9", false, true).unwrap();
+        assert!(c480 < c720, "{c480} < {c720}");
+        assert_eq!(resolution_label("480p"), "480p · about half the price");
+        assert_eq!(resolution_label(""), "Auto (720p)");
+    }
+
+    /// Free (a model list request): prints each model's 480p and 720p price for a 4 s image-to-video shot.
+    #[test]
+    #[ignore]
+    fn resolution_prices_live() {
+        let settings = crate::ai::openrouter::AiSettings::load();
+        let client = crate::ai::openrouter::Client::from_settings(&settings).unwrap();
+        for m in list_models(&client).unwrap().iter().filter(|m| m.generates()) {
+            let d = m.pick_duration(4.0);
+            let cost = |r: &str| if m.resolutions.iter().any(|x| x == r) { estimate_cost(m, d, r, "16:9", false, true).map(|(c, _)| format!("{c:.3}")).unwrap_or("?".into()) } else { "-".into() };
+            println!("{:40} {:>2}s  res {:?}  480p {}  720p {}  default {}", m.id, d, m.resolutions, cost("480p"), cost("720p"), m.default_resolution());
+        }
     }
 }

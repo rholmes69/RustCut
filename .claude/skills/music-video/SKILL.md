@@ -98,6 +98,7 @@ cd /c/Users/sales/MyVideoEditor && REF_IMAGES="a.png;b.png;dog.png;place.jpg" RE
 Or the MCP tool `reference_shot {prompt, images, seconds, model, dry_run}`. fal's ByteDance filter may refuse realistic photos of people as likenesses; character sheets pass more often.
 
 ## Gotchas
+- **Save money with 480p:** add `MV_RES=480p` to `produce`, `newshot` or `t2v` (about half the price: grok lite 4 s 13¢ → 9¢, Wan 3.0 40¢ → 20¢, Seedance fast 48¢ → 22¢). MCP: `resolution: "480p"` on `storyboard_produce`, `reshoot_clip`, `extend_clip`, `generate_video`. In the app: the **Resolution** picker in the Storyboard, Reshoot and Extend panels. Good for drafts and quick cuts; faces get softer, so keep 720p for close-up hero shots.
 - The song can be longer than the lyrics suggest. Use the length from the prepare step.
 - Claude's desktop app runs commands inside a Windows app package that redirects `AppData\Roaming`. A stale shadow copy of RustCut's settings lived at `C:\Users\sales\AppData\Local\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\RustCut\` and hid the real `ai.json` until the user renamed it (to `ai.olc.json`). If keys look missing, check there first. Spending recorded from here may land in that folder's shadow `economics.sqlite` instead of the user's real one.
 - Microsoft Store Python sees yet another copy of AppData. Check settings with bash `grep -c`, not Python.
