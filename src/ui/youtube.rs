@@ -199,7 +199,11 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
             return;
         }
 
-        ScrollArea::vertical().max_height(ctx.screen_rect().height() * 0.75).show(ui, |ui| {
+        // Leave room under the form for the problems list and the Upload button, so the
+        // button stays on screen however tall the window gets.
+        let footer = 56.0 + 22.0 * youtube::validate(&y.details, y.video.as_deref(), localtime::now_unix()).len() as f32;
+        let room = ctx.screen_rect().bottom() - ui.cursor().top() - footer - 24.0;
+        ScrollArea::vertical().max_height(room.clamp(160.0, ctx.screen_rect().height() * 0.75)).show(ui, |ui| {
             // The file.
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Video").strong());
@@ -419,7 +423,7 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
         for p in &problems {
             ui.colored_label(theme::DANGER, format!("• {p}"));
         }
-        if ui.add_enabled(problems.is_empty(), egui::Button::new(RichText::new("⬆ Upload to YouTube").strong())).clicked() {
+        if ui.add_enabled(problems.is_empty(), egui::Button::new(RichText::new("⬆ Upload to YouTube").strong()).min_size(egui::vec2(ui.available_width(), 30.0))).clicked() {
             y.error = None;
             let (video, details) = (y.video.clone().unwrap(), y.details.clone());
             y.job = Some(Task::spawn(ctx.clone(), move |cancel, report| youtube::upload(&video, &details, cancel, report)));
