@@ -8,6 +8,7 @@ use crate::localtime::{self, LocalTime};
 use crate::task::{Task, TaskState};
 use crate::ui::{theme, widgets};
 use crate::youtube::{self, Details, Published, Visibility};
+use crate::youtube_boost::{self as boost, Step};
 use egui::{Context, RichText, ScrollArea, TextEdit};
 use std::path::PathBuf;
 
@@ -23,6 +24,10 @@ pub struct YouTubeUi {
     /// Kept to offer a calendar entry for a scheduled premiere.
     pub last: Option<(Published, Details)>,
     error: Option<String>,
+    /// The after-upload steps ticked off for `last` (see `crate::youtube_boost`).
+    done: [bool; 6],
+    /// The community post being edited for `last`.
+    post: String,
 }
 
 impl YouTubeUi {
@@ -55,6 +60,7 @@ pub fn poll(app: &mut EditorApp) {
                 y.details.title = d.title;
                 y.details.description = d.description;
                 y.details.tags = d.tags;
+                y.details.keywords = d.keywords;
             }
             TaskState::Failed(e) => app.youtube.error = Some(format!("Write with AI failed: {e}")),
             _ => {}
@@ -66,7 +72,18 @@ pub fn poll(app: &mut EditorApp) {
             TaskState::Done(p) => {
                 app.notify(format!("Uploaded \"{}\" to YouTube > {}", p.title, p.watch_url()));
                 let d = app.youtube.details.clone();
-                app.youtube.last = Some((p, d));
+                let y = &mut app.youtube;
+                y.post = boost::community_post(&d, &p.watch_url());
+                // What was already done before the upload.
+                y.done = [
+                    d.visibility != Visibility::Public,
+                    y.video.as_deref().is_some_and(boost::has_keyword_name),
+                    !d.keywords.is_empty(),
+                    false,
+                    false,
+                    false,
+                ];
+                y.last = Some((p, d));
             }
             TaskState::Failed(e) => {
                 app.notify_error(format!("YouTube upload failed: {e}"));
@@ -91,6 +108,7 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
     let mut refill = false;
     let mut to_calendar: Option<crate::calendar::Entry> = None;
     let mut pick_video = false;
+    let mut renamed: Option<(PathBuf, PathBuf)> = None;
     let project = app.project.clone();
     egui::Window::new(RichText::new("▶ Upload to YouTube").strong()).id(egui::Id::new("youtube")).open(&mut open).default_width(560.0).default_height(680.0).show(ctx, |ui| {
         let (y, g) = (&mut app.youtube, &mut app.google);
@@ -150,6 +168,10 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                     to_calendar = Some(calendar_entry(p, d, &project.name));
                 }
             });
+            ui.separator();
+            if let Some(e) = after_upload(ui, ctx, p, d, &project, &mut y.done, &mut y.post) {
+                to_calendar = Some(e);
+            }
         }
         if another {
             y.last = None;
@@ -175,6 +197,23 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                     pick_video = true;
                 }
             });
+            if let Some(v) = y.video.clone().filter(|v| v.is_file() && !boost::has_keyword_name(v)) {
+                let ext = v.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "mp4".into());
+                let name = boost::keyword_file_name(&y.details, &ext);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(widgets::dim("💡 Give the file a keyword name:"));
+                    ui.label(RichText::new(&name).monospace().size(11.0));
+                    if ui.small_button("Rename file").on_hover_text("Renames the file on disk, in the same folder, from the title and tags (step 2 of the after-upload checklist)").clicked() {
+                        match boost::rename_to_keywords(&v, &y.details) {
+                            Ok(n) => {
+                                y.video = Some(n.clone());
+                                renamed = Some((v.clone(), n));
+                            }
+                            Err(e) => y.error = Some(format!("Couldn't rename the file: {e}")),
+                        }
+                    }
+                });
+            }
             ui.horizontal(|ui| {
                 if ui.button("↺ Fill in from project").on_hover_text("Title, description with chapters and lyrics, tags, category, AI disclosure and thumbnail from the project (free)").clicked() {
                     refill = true;
@@ -213,6 +252,9 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                 counter(ui, youtube::tags_length(&youtube::tag_list(&d.tags)), youtube::TAGS_MAX);
             });
             ui.add(TextEdit::multiline(&mut d.tags).desired_rows(2).desired_width(f32::INFINITY));
+            if !d.keywords.is_empty() {
+                ui.label(widgets::dim(format!("🔑 Keywords worked in: {}", d.keywords)));
+            }
             egui::Grid::new("yt-grid").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                 ui.label("Category");
                 let current = youtube::CATEGORIES.iter().find(|(id, _)| *id == d.category).map(|(_, n)| *n).unwrap_or("Entertainment");
@@ -276,6 +318,15 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                     ui.radio_value(&mut d.visibility, v, v.label());
                 }
             });
+            if let Some(tip) = boost::hold_tip(d) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(widgets::dim(tip));
+                    if ui.small_button("Hold 2 h").clicked() {
+                        d.visibility = Visibility::Scheduled;
+                        d.publish_at = boost::hold_publish_at(localtime::now_unix(), 2);
+                    }
+                });
+            }
             if d.visibility == Visibility::Scheduled {
                 if d.publish_at.trim().is_empty() {
                     let tomorrow = LocalTime::from_unix(localtime::now_unix()).plus_days(1);
@@ -291,6 +342,12 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                 });
                 ui.horizontal(|ui| {
                     let now = LocalTime::from_unix(localtime::now_unix());
+                    if ui.small_button("Hold 2 h").on_hover_text("Public in 2 hours, once YouTube has processed and checked it").clicked() {
+                        d.publish_at = boost::hold_publish_at(localtime::now_unix(), 2);
+                    }
+                    if ui.small_button("Hold 24 h").clicked() {
+                        d.publish_at = boost::hold_publish_at(localtime::now_unix(), 24);
+                    }
                     if ui.small_button("Tomorrow 6 PM").clicked() {
                         d.publish_at = LocalTime { hour: 18, minute: 0, ..now.plus_days(1) }.to_input();
                     }
@@ -348,11 +405,115 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
         app.youtube.details = youtube::suggest(&app.project, &app.youtube.details);
         app.youtube.filled_for = Some(app.project.name.clone());
     }
+    if let Some((old, new)) = renamed {
+        if app.last_export.as_deref() == Some(old.as_path()) {
+            app.last_export = Some(new.clone());
+        }
+        app.notify(format!("Renamed the video to {}", new.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    }
     if pick_video {
         if let Some(p) = crate::ui::gdrive::pick_video(app, "Choose the video to upload to YouTube") {
             app.youtube.video = Some(p);
         }
     }
+}
+
+/// The six after-upload steps as a checklist with their actions. Returns a calendar entry
+/// when the user asks for a reminder to make the video public.
+fn after_upload(ui: &mut egui::Ui, ctx: &Context, p: &Published, d: &Details, project: &crate::model::Project, done: &mut [bool; 6], post: &mut String) -> Option<crate::calendar::Entry> {
+    let mut entry = None;
+    let n = done.iter().filter(|x| **x).count();
+    egui::CollapsingHeader::new(RichText::new(format!("🚀 After upload: 6 things that get more views ({n}/6 done)")).strong())
+        .id_salt("yt-after")
+        .default_open(true)
+        .show(ui, |ui| {
+            for (i, step) in Step::ALL.into_iter().enumerate() {
+                ui.add_space(4.0);
+                ui.checkbox(&mut done[i], RichText::new(step.title()).strong());
+                ui.indent(("yt-step", i), |ui| {
+                    ui.label(widgets::dim(step.how()));
+                    match step {
+                        Step::Hold => {
+                            match d.visibility {
+                                Visibility::Scheduled => {
+                                    if let Ok(t) = LocalTime::parse(&d.publish_at) {
+                                        ui.label(format!("✔ Scheduled: public {}.", t.label()));
+                                    }
+                                }
+                                Visibility::Private | Visibility::Unlisted => {
+                                    ui.horizontal(|ui| {
+                                        ui.label(format!("It's {} now.", d.visibility.label().to_lowercase()));
+                                        if ui.small_button("📅 Remind me in 2 h to make it public").clicked() {
+                                            let mut e = crate::calendar::Entry { link: p.watch_url(), project: project.name.clone(), platform: "YouTube".into(), ..Default::default() };
+                                            e.title = format!("Make \"{}\" public", p.title);
+                                            e.start = boost::hold_publish_at(localtime::now_unix(), 2);
+                                            e.reminder = Some(0);
+                                            e.notes = format!("YouTube Studio: {}", p.studio_url());
+                                            entry = Some(e);
+                                        }
+                                    });
+                                }
+                                Visibility::Public => {
+                                    ui.label(widgets::dim("This one went public right away. Next time choose Scheduled → Hold 2 h."));
+                                }
+                            }
+                        }
+                        Step::FileName => {
+                            ui.label(widgets::dim("Rename the file before the next upload: the 💡 line under Video does it in one click."));
+                        }
+                        Step::Description => {
+                            if d.keywords.is_empty() {
+                                ui.label(widgets::dim("Use ✨ Write with AI before uploading; you can still edit the description in Studio."));
+                            } else {
+                                ui.label(widgets::dim(format!("Keywords: {}", d.keywords)));
+                            }
+                        }
+                        Step::CommunityPost => {
+                            ui.add(TextEdit::multiline(post).desired_rows(5).desired_width(f32::INFINITY));
+                            ui.horizontal(|ui| {
+                                if ui.small_button("📋 Copy post").clicked() {
+                                    ctx.copy_text(post.clone());
+                                }
+                                if ui.small_button("Open YouTube").on_hover_text("Your channel → Posts → Create: paste the post and add your own photo or a still (not the thumbnail)").clicked() {
+                                    ctx.open_url(egui::OpenUrl::new_tab("https://www.youtube.com/"));
+                                }
+                            });
+                        }
+                        Step::Shorts => {
+                            let moments = boost::shorts_moments(project, 3, 30.0);
+                            if moments.is_empty() {
+                                ui.label(widgets::dim("Pick 2–3 moments of 15–30 s and reframe them to 9:16 (right-click a clip → Auto reframe)."));
+                            } else {
+                                ui.label("Best moments for Shorts:");
+                                for (s, e, name) in &moments {
+                                    ui.label(format!("• {} – {}  {}", youtube::timestamp(*s), youtube::timestamp(*e), name));
+                                }
+                            }
+                            let caption = boost::shorts_caption(d);
+                            ui.horizontal(|ui| {
+                                ui.label(widgets::dim(format!("Caption: {}", caption.replace('\n', " "))));
+                                if ui.small_button("📋").on_hover_text("Copy the caption").clicked() {
+                                    ctx.copy_text(caption.clone());
+                                }
+                            });
+                            ui.label(widgets::dim("When you upload each Short, set Related video to this video."));
+                        }
+                        Step::EndScreen => {
+                            let c = boost::end_screen_check(project, d.made_for_kids);
+                            if c.ok {
+                                ui.label(format!("✔ {}", c.message));
+                            } else {
+                                ui.colored_label(theme::DANGER, &c.message);
+                            }
+                            if ui.small_button("🛠 Open the Studio editor").clicked() {
+                                ctx.open_url(egui::OpenUrl::new_tab(format!("https://studio.youtube.com/video/{}/editor", p.id)));
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    entry
 }
 
 /// A calendar entry for an uploaded video: the premiere itself when it's scheduled, otherwise

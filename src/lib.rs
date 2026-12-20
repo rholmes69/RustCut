@@ -34,3 +34,4 @@ pub mod ui;
 pub mod util;
 pub mod voice;
 pub mod youtube;
+pub mod youtube_boost;
