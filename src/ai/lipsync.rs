@@ -530,6 +530,7 @@ pub fn apply_with(project: &mut Project, plan: &Plan, result: &Path, info: Probe
         project.split_clip(middle, plan.end).ok_or_else(|| anyhow!("could not split the clip at the end of the line"))?;
     }
     let old = project.remove_clip(middle).ok_or_else(|| anyhow!("could not replace the clip"))?;
+    let prev = old.clone();
     let (old_id, old_media) = (old.id, old.media_id());
     let media = project.add_media(info.clone().into_media_item(result.to_path_buf()));
     let mut c: Clip = project.new_media_clip(media, plan.start).ok_or_else(|| anyhow!("could not use the result"))?;
@@ -552,6 +553,7 @@ pub fn apply_with(project: &mut Project, plan: &Plan, result: &Path, info: Probe
     project.tracks[ti].clips.push(c);
     project.sort_track(ti);
     project.record_take(old_id, id, old_media, media);
+    project.record_version(&prev, id, "lip-sync");
     Ok(id)
 }
 

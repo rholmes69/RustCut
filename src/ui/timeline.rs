@@ -49,6 +49,7 @@ enum ClipMenu {
     Reshoot,
     Accessory,
     Replace,
+    Versions,
     Preview,
     Freeze,
     RippleDelete,
@@ -660,6 +661,14 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
                             pick(ClipMenu::Replace);
                             ui.close_menu();
                         }
+                        if ui
+                            .button("⏪  Roll back to an earlier version…")
+                            .on_hover_text("Put back the footage this cut had before a reshoot, lip-sync, HeyGen take or replace (also finds older ones in the project's backups)")
+                            .clicked()
+                        {
+                            pick(ClipMenu::Versions);
+                            ui.close_menu();
+                        }
                     }
                     if sounds {
                         ui.separator();
@@ -876,6 +885,7 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
             ClipMenu::Reshoot => crate::ui::reshoot::open(app, id),
             ClipMenu::Accessory => crate::ui::reshoot::open_accessory(app, id),
             ClipMenu::Replace => crate::ui::replace::open(app, id),
+            ClipMenu::Versions => crate::ui::clip_versions::open(app, id),
             ClipMenu::EditGraphic => crate::ui::motion_graphics::open_edit(app, id),
             ClipMenu::ExportAudio => crate::ui::clip_export::export_audio(app, &ctx, id),
             ClipMenu::ExportFrame(mode) => crate::ui::clip_export::export_frame(app, &ctx, id, mode),

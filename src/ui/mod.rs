@@ -32,6 +32,7 @@ pub mod color;
 pub mod copilot;
 pub mod media_preview;
 pub mod replace;
+pub mod clip_versions;
 pub mod retime;
 pub mod review;
 pub mod reshoot;

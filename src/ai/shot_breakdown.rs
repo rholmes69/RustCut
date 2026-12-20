@@ -240,6 +240,9 @@ pub fn apply(project: &mut Project, clip: Id, parts: &[(PathBuf, ProbeInfo, f64)
         }
     }
     project.sort_track(ti);
+    if let Some(&first) = ids.first() {
+        project.record_version(&old, first, "shot breakdown");
+    }
     Ok(ids)
 }
 

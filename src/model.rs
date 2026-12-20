@@ -1226,6 +1226,32 @@ pub struct Project {
     /// footage, then each lip-synced result), so a take can be swapped back without undo.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub takes: BTreeMap<Id, Vec<Id>>,
+    /// Earlier versions of each clip's footage, oldest first: what it showed before each
+    /// reshoot, lip-sync, HeyGen take or media replace, so it can be rolled back.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub versions: BTreeMap<Id, Vec<ClipVersion>>,
+}
+
+/// A clip's footage at one point: the media and how it was trimmed and timed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClipVersion {
+    pub media: Id,
+    pub source_in: f64,
+    pub speed: f64,
+    pub duration: f64,
+    /// What replaced it ("reshoot", "lip-sync", "replace", "rollback").
+    #[serde(default)]
+    pub replaced_by: String,
+    /// When it was replaced (Unix seconds).
+    #[serde(default)]
+    pub at: i64,
+}
+
+/// The most versions kept per clip.
+pub const MAX_VERSIONS: usize = 30;
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 /// Where a planned scene is: not started, being made (still drawn, animating…) or finished.
@@ -1307,6 +1333,7 @@ impl Default for Project {
             markers: Vec::new(),
             scene_todos: Vec::new(),
             takes: BTreeMap::new(),
+            versions: BTreeMap::new(),
         }
     }
 }
@@ -1565,6 +1592,18 @@ impl Project {
     /// A source too short for a clip's span is read from earlier, then slowed down (to 0.5×),
     /// and only then is the clip shortened. Returns (clips replaced, clips slowed or shortened).
     pub fn replace_media(&mut self, clips: &[Id], new: Id) -> (usize, usize) {
+        for &id in clips {
+            if let Some(c) = self.clip(id).cloned() {
+                if c.media_id() != Some(new) && self.can_replace_with(&c, new) {
+                    self.record_version(&c, id, "replace");
+                }
+            }
+        }
+        self.swap_media(clips, new)
+    }
+
+    /// [`Project::replace_media`] without recording versions.
+    fn swap_media(&mut self, clips: &[Id], new: Id) -> (usize, usize) {
         let Some(media) = self.media(new).cloned() else { return (0, 0) };
         let (mut replaced, mut retimed) = (0, 0);
         for &id in clips {
@@ -1600,6 +1639,61 @@ impl Project {
             replaced += 1;
         }
         (replaced, retimed)
+    }
+
+    /// Records `old` (a clip about to change footage, or just removed) as an earlier version
+    /// of `new_clip`, carrying over `old`'s own history (a reshoot gives the cut a new id).
+    pub fn record_version(&mut self, old: &Clip, new_clip: Id, replaced_by: &str) {
+        let Some(media) = old.media_id() else { return };
+        let mut list = self.versions.remove(&old.id).unwrap_or_default();
+        if new_clip != old.id {
+            list.extend(self.versions.remove(&new_clip).unwrap_or_default());
+        }
+        let v = ClipVersion { media, source_in: old.source_in, speed: old.speed, duration: old.duration, replaced_by: replaced_by.to_string(), at: unix_now() };
+        list.retain(|x| !(x.media == v.media && (x.source_in - v.source_in).abs() < 1e-6));
+        list.push(v);
+        if list.len() > MAX_VERSIONS {
+            let extra = list.len() - MAX_VERSIONS;
+            list.drain(..extra);
+        }
+        self.versions.insert(new_clip, list);
+    }
+
+    /// The recorded earlier versions of `clip` whose media is still in the library, newest first.
+    pub fn versions_for(&self, clip: Id) -> Vec<ClipVersion> {
+        let current = self.clip(clip).and_then(|c| c.media_id());
+        let mut v: Vec<ClipVersion> = self.versions.get(&clip).map(|l| l.iter().filter(|x| self.media(x.media).is_some() && Some(x.media) != current).cloned().collect()).unwrap_or_default();
+        v.reverse();
+        v
+    }
+
+    /// Puts `clip` back on version `v`'s footage (from its trim point and speed where the
+    /// footage allows), keeping the cut's place, length, look and transition. The footage
+    /// it had becomes a version itself, so a rollback can be rolled back. Ctrl+Z undoes it.
+    pub fn rollback(&mut self, clip: Id, v: &ClipVersion) -> bool {
+        let Some(c) = self.clip(clip).cloned() else { return false };
+        if self.media(v.media).is_none() || !self.can_replace_with(&c, v.media) {
+            return false;
+        }
+        if c.media_id() != Some(v.media) {
+            self.record_version(&c, clip, "rollback");
+            if self.swap_media(&[clip], v.media).0 == 0 {
+                return false;
+            }
+        }
+        let len = self.media(v.media).and_then(|m| m.source_len());
+        if let (Some(n), Some(len)) = (self.clip_mut(clip), len) {
+            let speed = v.speed.clamp(0.1, 10.0);
+            let span = n.duration * speed;
+            if span <= len + 1e-6 {
+                n.speed = speed;
+                n.source_in = v.source_in.min(len - span).max(0.0);
+            }
+        }
+        if let Some(list) = self.versions.get_mut(&clip) {
+            list.retain(|x| !(x.media == v.media && (x.source_in - v.source_in).abs() < 1e-6));
+        }
+        true
     }
 
     /// Records that clip `new_clip` (a lip-synced result) replaces or covers `from_clip`:

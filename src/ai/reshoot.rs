@@ -298,6 +298,7 @@ pub fn apply(project: &mut Project, clip: Id, path: &Path, info: ProbeInfo) -> R
     let id = c.id;
     project.tracks[ti].clips.push(c);
     project.sort_track(ti);
+    project.record_version(&old, id, "reshoot");
     Ok(id)
 }
 

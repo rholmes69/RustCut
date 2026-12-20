@@ -152,6 +152,8 @@ impl<W: Write> Server<W> {
             "delete_clip" => self.delete_clip(a),
             "duplicate_clip" => self.duplicate_clip(a),
             "replace_media" => self.replace_media(a),
+            "clip_versions" => self.clip_versions(a),
+            "rollback_clip" => self.rollback_clip(a),
             "update_track" => self.update_track(a),
             "undo" => Ok(vec![text(if self.history.undo(&mut self.project) { "Undone." } else { "Nothing to undo." })]),
             "redo" => Ok(vec![text(if self.history.redo(&mut self.project) { "Redone." } else { "Nothing to redo." })]),
@@ -843,6 +845,46 @@ impl<W: Write> Server<W> {
         let id = req_id(a, "clip_id")?;
         let new = self.project.duplicate_clip(id).ok_or_else(|| anyhow!("no clip with id {id}"))?;
         Ok(text_json(&json!({ "clip": self.clip_json_by_id(new) })))
+    }
+
+    fn version_list(&self, id: Id) -> Result<Vec<crate::clip_versions::Candidate>> {
+        self.project.clip(id).ok_or_else(|| anyhow!("no clip with id {id}"))?;
+        Ok(crate::clip_versions::candidates(&self.project, self.path.as_deref(), id))
+    }
+
+    fn clip_versions(&mut self, a: &Value) -> Result<Vec<Value>> {
+        let id = req_id(a, "clip_id")?;
+        let list = self.version_list(id)?;
+        let now = self.project.clip(id).and_then(|c| c.media_id()).and_then(|m| self.project.media(m)).map(|m| m.path.display().to_string());
+        let versions: Vec<Value> = list
+            .iter()
+            .enumerate()
+            .map(|(i, v)| json!({ "version": i, "file": v.path.display().to_string(), "in_library": v.media, "source_in": v.source_in, "speed": v.speed, "origin": v.origin_label(), "when": if v.when > 0 { crate::localtime::LocalTime::from_unix(v.when).label() } else { String::new() } }))
+            .collect();
+        Ok(text_json(&json!({
+            "clip_id": id,
+            "now": now,
+            "versions": versions,
+            "hint": if versions.is_empty() { "No earlier versions: none recorded and none in the project's .before-*.rcproj backups." } else { "rollback_clip {clip_id, version} puts one back (newest first; undo reverses it)." },
+        })))
+    }
+
+    fn rollback_clip(&mut self, a: &Value) -> Result<Vec<Value>> {
+        let id = req_id(a, "clip_id")?;
+        let n = a.get("version").and_then(Value::as_u64).ok_or_else(|| anyhow!("version is required (from clip_versions)"))? as usize;
+        let list = self.version_list(id)?;
+        let cand = list.get(n).cloned().ok_or_else(|| anyhow!("clip {id} has {} earlier version(s); version {n} doesn't exist", list.len()))?;
+        crate::clip_versions::restore(&mut self.project, id, &cand)?;
+        let c = self.project.clip(id).cloned().ok_or_else(|| anyhow!("the clip was removed"))?;
+        Ok(text_json(&json!({
+            "clip_id": id,
+            "now": cand.path.display().to_string(),
+            "source_in": c.source_in,
+            "speed": c.speed,
+            "start": c.start,
+            "duration": c.duration,
+            "hint": "The cut kept its place, length, look and transition. The footage it had is now a version too; undo reverses the rollback.",
+        })))
     }
 
     fn replace_media(&mut self, a: &Value) -> Result<Vec<Value>> {
@@ -3301,6 +3343,13 @@ fn tool_definitions() -> Vec<Value> {
             "with_media_id": int("Library media id to use instead (import_media first)"),
             "scope": { "type": "string", "enum": ["all", "clip"], "description": "all (default): every clip using the same media; clip: only this one" },
         }), &["clip_id", "with_media_id"], edit.clone()),
+        tool("clip_versions", "Clip versions", "Lists a clip's earlier footage, newest first: what it showed before each reshoot, lip-sync, HeyGen take or media replace (recorded in the project), plus what the project's .before-*.rcproj backups show in the same spot. Free.", json!({
+            "clip_id": int("The clip"),
+        }), &["clip_id"], ro.clone()),
+        tool("rollback_clip", "Roll back a clip", "Puts a clip back on one of its earlier versions (from clip_versions), from that version's trim point and speed. The cut keeps its place, length, look and transition; the footage it had becomes a version itself. Free; undo reverses it.", json!({
+            "clip_id": int("The clip"),
+            "version": int("Index from clip_versions (0 = newest)"),
+        }), &["clip_id", "version"], edit.clone()),
         tool("update_track", "Update track", "Renames, mutes, hides or locks a track.", json!({ "track_index": track, "name": string("Track name"), "muted": boolean("Mute audio"), "hidden": boolean("Hide video/text"), "locked": boolean("Prevent edits") }), &["track_index"], edit.clone()),
         tool("undo", "Undo", "Undoes the last edit.", json!({}), &[], edit.clone()),
         tool("redo", "Redo", "Redoes the last undone edit.", json!({}), &[], edit.clone()),
@@ -3751,7 +3800,7 @@ fn tool_definitions() -> Vec<Value> {
 /// switching and long renders stay in their own windows (the Copilot can open them).
 pub const COPILOT_TOOLS: &[&str] = &[
     "get_project", "update_project", "import_media", "remove_media", "add_clip", "add_text", "update_clip",
-    "split_clip", "delete_clip", "duplicate_clip", "replace_media", "update_track", "set_keyframes",
+    "split_clip", "delete_clip", "duplicate_clip", "replace_media", "clip_versions", "rollback_clip", "update_track", "set_keyframes",
     "clear_keyframes", "auto_duck", "set_clip_audio", "detect_beats", "beat_montage", "beat_effect",
     "add_visualizer", "audio_react", "best_section", "measure_loudness", "set_transition",
     "apply_motion_preset", "export_srt", "export_lrc", "cost_report",
@@ -3859,7 +3908,7 @@ mod tests {
         assert!(s.handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let r = call(&mut s, 3, "tools/list", json!({}));
         let tools = r["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 80);
+        assert_eq!(tools.len(), 82);
         assert!(tools.iter().all(|t| t["inputSchema"]["type"] == "object"));
         assert_eq!(call(&mut s, 4, "ping", json!({}))["result"], json!({}));
     }
@@ -4219,6 +4268,33 @@ mod tests {
         assert!(!err);
         assert_eq!(s.project.clips_using(new), [ids[0], ids[2]]);
         assert_eq!(s.project.clip(ids[1]).unwrap().media_id(), Some(other));
+    }
+
+    #[test]
+    fn rolls_a_clip_back() {
+        let mut s = Server::new(Vec::new());
+        let item = |s: &mut Server<Vec<u8>>, name: &str| s.project.add_media(MediaItem { id: 0, path: name.into(), name: name.into(), kind: MediaKind::Video, duration: 8.0, width: 1280, height: 720, fps: 24.0, has_audio: false });
+        let (a, b) = (item(&mut s, "first.mp4"), item(&mut s, "second.mp4"));
+        let mut c = s.project.new_media_clip(a, 0.0).unwrap();
+        c.duration = 3.0;
+        c.source_in = 1.0;
+        let id = c.id;
+        s.project.append_to_main(c);
+        let (_, out) = tool_call(&mut s, "clip_versions", json!({ "clip_id": id }));
+        assert!(out.contains("No earlier versions"), "{out}");
+        tool_call(&mut s, "replace_media", json!({ "clip_id": id, "with_media_id": b, "scope": "clip" }));
+        let (_, out) = tool_call(&mut s, "clip_versions", json!({ "clip_id": id }));
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["versions"][0]["file"], "first.mp4");
+        assert_eq!(v["versions"][0]["origin"], "before the replace");
+        let (err, out) = tool_call(&mut s, "rollback_clip", json!({ "clip_id": id, "version": 3 }));
+        assert!(err && out.contains("doesn't exist"), "{out}");
+        let (err, out) = tool_call(&mut s, "rollback_clip", json!({ "clip_id": id, "version": 0 }));
+        assert!(!err, "{out}");
+        let c = s.project.clip(id).unwrap();
+        assert_eq!((c.media_id(), c.source_in, c.duration), (Some(a), 1.0, 3.0));
+        tool_call(&mut s, "undo", json!({}));
+        assert_eq!(s.project.clip(id).unwrap().media_id(), Some(b), "undo reverses the rollback");
     }
 
     #[test]
