@@ -5,6 +5,7 @@ pub mod ai;
 pub mod app;
 pub mod brand_kit;
 pub mod calendar;
+pub mod clip_versions;
 pub mod captions;
 pub mod character_sheets;
 pub mod clip_export;

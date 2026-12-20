@@ -267,6 +267,9 @@ pub fn apply(project: &mut Project, plan: &Plan, results: Vec<(PathBuf, ProbeInf
         project.tracks[ti].clips.push(c);
     }
     project.sort_track(ti);
+    if let Some(&first) = ids.first() {
+        project.record_version(&old, first, "performance");
+    }
     Ok(ids)
 }
 

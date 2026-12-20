@@ -67,6 +67,7 @@ pub struct EditorApp {
     pub reshoot: ui::reshoot::ReshootUi,
     pub heygen: ui::heygen::HeygenUi,
     pub replace: ui::replace::ReplaceUi,
+    pub clip_versions: ui::clip_versions::VersionsUi,
     pub media_preview: ui::media_preview::MediaPreview,
     pub clip_board: ui::clip_board::ClipBoard,
     pub copilot: ui::copilot::CopilotUi,
@@ -137,6 +138,7 @@ impl EditorApp {
             reshoot: Default::default(),
             heygen: Default::default(),
             replace: Default::default(),
+            clip_versions: Default::default(),
             media_preview: Default::default(),
             clip_board: Default::default(),
             copilot: Default::default(),
@@ -1004,6 +1006,7 @@ impl eframe::App for EditorApp {
         ui::reshoot::window(ctx, self);
         ui::heygen::window(ctx, self);
         ui::replace::window(ctx, self);
+        ui::clip_versions::window(ctx, self);
         ui::clip_board::window(ctx, self);
         ui::media_preview::window(ctx, self);
         ui::copilot::window(ctx, self);

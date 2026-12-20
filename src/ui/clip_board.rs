@@ -123,6 +123,7 @@ enum Act {
     Preview(Id, String),
     Reshoot(Id),
     Replace(Id),
+    Versions(Id),
 }
 
 pub fn window(ctx: &Context, app: &mut EditorApp) {
@@ -189,6 +190,10 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                                 act = Some(Act::Replace(e.clip.id));
                                 ui.close_menu();
                             }
+                            if ui.button("⏪ Roll back to an earlier version…").clicked() {
+                                act = Some(Act::Versions(e.clip.id));
+                                ui.close_menu();
+                            }
                             if ui.button("🎬 Reshoot this clip (AI)…").clicked() {
                                 act = Some(Act::Reshoot(e.clip.id));
                                 ui.close_menu();
@@ -204,6 +209,7 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
         Some(Act::Jump(id)) => crate::ui::media_preview::show_in_timeline(app, id),
         Some(Act::Preview(id, title)) => crate::ui::media_preview::open_clip(ctx, app, id, title),
         Some(Act::Replace(id)) => crate::ui::replace::open(app, id),
+        Some(Act::Versions(id)) => crate::ui::clip_versions::open(app, id),
         Some(Act::Reshoot(id)) => crate::ui::reshoot::open(app, id),
         None => {}
     }
