@@ -58,6 +58,9 @@ pub struct AiSettings {
     pub copilot_speak: bool,
     /// Social assets: who writes copy and picks frames, "local" (Ollama, free) or "cloud".
     pub social_engine: String,
+    /// Resolution for animating shots in the Storyboard and Reshoot windows and for Extend:
+    /// "" = the model's default (720p), "480p" = about half the price.
+    pub video_resolution: String,
 }
 
 impl Default for AiSettings {
@@ -83,6 +86,7 @@ impl Default for AiSettings {
             copilot_model: DEFAULT_EDIT_MODEL.into(),
             copilot_speak: true,
             social_engine: "local".into(),
+            video_resolution: String::new(),
         }
     }
 }

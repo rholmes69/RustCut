@@ -101,6 +101,7 @@ pub fn one_shot(project: &Project, src: &Source, description: &str, motion: &str
             fresh_analysis: None,
             character: None,
             cast: Vec::new(),
+            resolution: String::new(),
         },
     }
 }

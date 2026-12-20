@@ -182,6 +182,29 @@ pub fn poll(app: &mut EditorApp) {
     }
 }
 
+/// The "Resolution" picker for animating shots (saved in the AI settings). `price` gives the
+/// estimate for a resolution preference. Returns true when the choice changed.
+pub fn resolution_picker(ui: &mut Ui, app: &mut EditorApp, id: &str, price: impl Fn(&str) -> Option<f64>) -> bool {
+    let mut changed = false;
+    let current = app.ai.settings.video_resolution.clone();
+    let text = |k: &str| match price(k) {
+        Some(c) => format!("{}  ·  ≈ ${c:.2}", video_gen::resolution_label(k)),
+        None => video_gen::resolution_label(k).to_string(),
+    };
+    egui::ComboBox::from_id_salt(id).selected_text(text(&current)).width(260.0).show_ui(ui, |ui| {
+        for (k, _) in video_gen::RESOLUTION_CHOICES {
+            if ui.selectable_label(current == k, text(k)).clicked() && current != k {
+                app.ai.settings.video_resolution = k.to_string();
+                let _ = app.ai.settings.save();
+                changed = true;
+            }
+        }
+    })
+    .response
+    .on_hover_text("480p costs about half as much as 720p (models without 480p use their smallest size). Good for drafts and fast cuts; export still upscales to your project size.");
+    changed
+}
+
 fn model_picker(ui: &mut Ui, app: &mut EditorApp, duration: u32, aspect: &str, image: bool) -> bool {
     let mut changed = false;
     let current = app.ai.settings.video_model.clone();
@@ -328,7 +351,7 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                         v.duration = m.pick_duration(6.0);
                     }
                     if v.resolution.is_empty() || !m.resolutions.contains(&v.resolution) {
-                        v.resolution = m.default_resolution();
+                        v.resolution = m.resolution_for(&app.ai.settings.video_resolution);
                     }
                     if v.aspect.as_ref().is_some_and(|a| !m.aspect_ratios.contains(a)) {
                         v.aspect = None;
@@ -345,7 +368,8 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                     ui.label("Resolution");
                     egui::ComboBox::from_id_salt("vg-res").selected_text(&v.resolution).show_ui(ui, |ui| {
                         for r in &m.resolutions {
-                            ui.selectable_value(&mut v.resolution, r.clone(), r);
+                            let cheap = if r == "480p" { "  💰 about half the price" } else { "" };
+                            ui.selectable_value(&mut v.resolution, r.clone(), format!("{r}{cheap}"));
                         }
                     });
                     ui.end_row();
@@ -518,7 +542,13 @@ pub fn extend_section(ui: &mut Ui, app: &mut EditorApp, clip_id: Id) {
             ui.end_row();
         }
     });
-    let res = m.default_resolution();
+    let dur = v.extend_duration;
+    ui.horizontal(|ui| {
+        ui.label("Resolution");
+        resolution_picker(ui, app, "extend-res", |k| video_gen::estimate_cost(&m, dur, &m.resolution_for(k), &aspect, false, true).map(|(c, _)| c));
+    });
+    let v = &mut app.video_gen;
+    let res = m.resolution_for(&app.ai.settings.video_resolution);
     let estimate = video_gen::estimate_cost(&m, v.extend_duration, &res, &aspect, false, true);
     let label = format!(
         "✨  Extend by {} s{}",

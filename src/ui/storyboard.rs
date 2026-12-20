@@ -180,7 +180,8 @@ fn start_frames(app: &mut EditorApp, ctx: &Context, only: Vec<usize>) {
 
 fn start_produce(app: &mut EditorApp, ctx: &Context, model: VideoModel) {
     let Some(key) = key(app, ctx) else { return };
-    let Some(sb) = app.storyboard.sb.clone() else { return };
+    let Some(mut sb) = app.storyboard.sb.clone() else { return };
+    sb.resolution = app.ai.settings.video_resolution.clone();
     let shots = sb.approved();
     // A music video already has its soundtrack: no extra music, no generated sound.
     let (audio, music) = if sb.is_music_video() { (false, None) } else { (app.storyboard.audio, app.storyboard.music.clone()) };
@@ -762,7 +763,8 @@ fn footer(ui: &mut Ui, app: &mut EditorApp) {
         });
         return;
     }
-    let Some(sb) = app.storyboard.sb.clone() else { return };
+    let Some(mut sb) = app.storyboard.sb.clone() else { return };
+    sb.resolution = app.ai.settings.video_resolution.clone();
     let missing = sb.shots.iter().filter(|s| s.frame.is_none()).count();
     let approved = sb.approved();
     ui.horizontal(|ui| {
@@ -808,6 +810,21 @@ fn footer(ui: &mut Ui, app: &mut EditorApp) {
                 }
             }
         });
+        ui.end_row();
+        ui.label("Resolution");
+        let todo = sb.to_animate(&approved);
+        let changed = crate::ui::video_gen::resolution_picker(ui, app, "sb-res", |k| {
+            let mut s = sb.clone();
+            s.resolution = k.to_string();
+            model.as_ref().and_then(|m| storyboard::estimate_video_cost(&s, &todo, m, false)).map(|(c, _)| c)
+        });
+        if changed {
+            sb.resolution = app.ai.settings.video_resolution.clone();
+            if let Some(s) = app.storyboard.sb.as_mut() {
+                s.resolution = sb.resolution.clone();
+                let _ = s.save();
+            }
+        }
         ui.end_row();
         if music_video {
             ui.label("Music");

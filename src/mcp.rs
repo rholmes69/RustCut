@@ -1708,6 +1708,9 @@ impl<W: Write> Server<W> {
         }
         let model_id = opt_str(a, "model")?.map(str::to_string).unwrap_or(settings.video_model);
         let m = self.video_model(&client, &model_id)?;
+        if let Some(r) = opt_str(a, "resolution")? {
+            sb.resolution = if r.eq_ignore_ascii_case("auto") { String::new() } else { r.to_string() };
+        }
         let audio = opt_bool(a, "generate_audio")?.unwrap_or(false);
         let music = match opt_str(a, "music_path")? {
             Some(p) => Some((PathBuf::from(p), crate::media::ffmpeg::probe(Path::new(p)).with_context(|| format!("reading {p}"))?)),
@@ -2733,6 +2736,9 @@ impl<W: Write> Server<W> {
             None => reshoot::work_dir(self.path.as_deref(), clip),
         };
         let mut sb = reshoot::one_shot(&self.project, &src, &description, &motion, c.duration, !lead, &dir);
+        if let Some(r) = opt_str(a, "resolution")? {
+            sb.resolution = if r.eq_ignore_ascii_case("auto") { String::new() } else { r.to_string() };
+        }
         let mut spent = 0.0;
         match still {
             Some(s) => {
@@ -2763,7 +2769,7 @@ impl<W: Write> Server<W> {
         };
         spent += g.cost.unwrap_or(0.0);
         let id = reshoot::apply(&mut self.project, clip, &g.path, g.info.clone())?;
-        Ok(text_json(&json!({ "still": frame, "video": g.path, "video_model": m.id, "cost_usd": (spent * 1000.0).round() / 1000.0, "source": shot_info,
+        Ok(text_json(&json!({ "still": frame, "video": g.path, "video_model": m.id, "resolution": m.resolution_for(&sb.resolution), "cost_usd": (spent * 1000.0).round() / 1000.0, "source": shot_info,
             "clip": self.clip_json_by_id(id),
             "hint": if src.performance { "This clip was lip-synced: run performance_shot on the new clip id to redo it." } else { "" } })))
     }
@@ -2800,6 +2806,8 @@ impl<W: Write> Server<W> {
                     "audio": m.audio,
                     "example_cost": video_gen::estimate_cost(m, d, &res, "16:9", false, false)
                         .map(|(c, rough)| json!({ "usd": (c * 100.0).round() / 100.0, "for": format!("{d}s {res}"), "approximate": rough })),
+                    "example_cost_480p": m.resolutions.iter().any(|r| r == "480p").then(|| video_gen::estimate_cost(m, d, "480p", "16:9", false, false)).flatten()
+                        .map(|(c, rough)| json!({ "usd": (c * 100.0).round() / 100.0, "for": format!("{d}s 480p"), "approximate": rough })),
                 })
             })
             .collect();
@@ -2928,7 +2936,7 @@ impl<W: Write> Server<W> {
             model: m.id.clone(),
             prompt,
             duration: m.pick_duration(opt_f64(a, "duration")?.unwrap_or(4.0)),
-            resolution: m.default_resolution(),
+            resolution: m.resolution_for(opt_str(a, "resolution")?.unwrap_or("")),
             aspect_ratio: m.pick_aspect(media.width.max(1) as f64, media.height.max(1) as f64),
             generate_audio: false,
             first_frame: Some((first, "image/jpeg")),
@@ -3462,7 +3470,7 @@ fn tool_definitions() -> Vec<Value> {
             "prompt": string("What the shot shows, e.g. 'slow drone shot over a misty pine forest at golden hour'"),
             "model": string("Video model id (default: RustCut's AI setting)"),
             "duration": num("Seconds (snapped to the model's supported durations; default 5)"),
-            "resolution": string("e.g. 720p (default: the model's 720p or lowest)"),
+            "resolution": string("e.g. 480p (about half the price of 720p), 720p or 1080p (default: the model's 720p or lowest)"),
             "aspect": string("e.g. 16:9 or 9:16 (default: closest to the canvas)"),
             "audio": boolean("Generate sound (costs more; default false)"),
             "start_frame_time": num("Start the video on the composited frame at this timeline time (image-to-video)"),
@@ -3475,6 +3483,7 @@ fn tool_definitions() -> Vec<Value> {
             "prompt": string("Optional direction, e.g. 'the camera keeps pushing in'"),
             "blend_into_next": boolean("End on the next clip's first frame (needs a model with last_frame)"),
             "model": string("Video model id (default: RustCut's AI setting)"),
+            "resolution": string("Video resolution: \"480p\" costs about half (the model's smallest size if it has no 480p), \"720p\", \"1080p\", or \"auto\" (the default, 720p)"),
         }), &["clip_id"], json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })),
         tool("generate_thumbnail", "Generate thumbnail (AI)", "Makes a YouTube-style thumbnail from the composited frame at a timeline time plus a headline, using an OpenRouter image model with the frame as the reference image. Saves a PNG in 'RustCut AI' and sets it as the project's thumbnail (export_video copies it next to the video). BILLED: usually a few cents.", json!({
             "headline": string("Text on the thumbnail, spelled exactly (empty = no text)"),
@@ -3556,6 +3565,7 @@ fn tool_definitions() -> Vec<Value> {
             "shots": { "type": "array", "items": { "type": "integer" }, "description": "Shot numbers to animate (default: the approved ones)" },
             "model": string("Video model id with first_frame support (default: RustCut's AI setting)"),
             "generate_audio": boolean("Generate sound for each shot (costs more)"),
+            "resolution": string("Video resolution: \"480p\" costs about half (the model's smallest size if it has no 480p), \"720p\", \"1080p\", or \"auto\" (720p); saved in the storyboard"),
             "music_path": string("Music file to lay under the video"),
         }), &[], json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })),
         tool("detect_beats", "Detect beats", "Analyses a song (on this computer, free): tempo (BPM), beats, bars (4/4) and sections (intro/verse/chorus/break/outro by loudness). The beat grid then drives snapping, beat_montage and beat_effect.", json!({
@@ -3764,6 +3774,7 @@ fn tool_definitions() -> Vec<Value> {
             "still_only": boolean("Only draw the still and return its path"),
             "still": string("Animate this already-drawn still instead of drawing a new one"),
             "video_model": string("Image-to-video model id (default: the one in AI settings)"),
+            "resolution": string("Video resolution: \"480p\" costs about half (the model's smallest size if it has no 480p), \"720p\", \"1080p\", or \"auto\" (default: the storyboard's setting)"),
         }), &["clip_id"], json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })),
         tool("rough_cut", "Rough cut by prompt (AI)", "Makes a rough cut from instructions like '60-second highlight, keep the funny bits, cut ums and long pauses'. A video-understanding model reads the whisper transcript (≈ word timing) and watches a tiny copy of the timeline, then RustCut keeps the chosen ranges and ripple-cuts everything else across all tracks (one undo). Also returns title ideas, a YouTube description and chapters. Billed to the user's OpenRouter account (typically a few cents per minute).", json!({
             "prompt": string("What the edit should be"),

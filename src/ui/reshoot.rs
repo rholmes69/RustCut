@@ -208,6 +208,7 @@ fn start_bd_draw(app: &mut EditorApp, ctx: &Context, only: Option<usize>) {
 fn start_bd_animate(app: &mut EditorApp, ctx: &Context, m: VideoModel) {
     let Some(key) = app.ai.settings.api_key() else { return };
     let Some(mut sb) = app.reshoot.bd.sb.clone() else { return };
+    sb.resolution = app.ai.settings.video_resolution.clone();
     for (s, p) in sb.shots.iter_mut().zip(&app.reshoot.bd.shots) {
         s.motion = p.motion.clone();
         s.seconds = p.seconds + breakdown::LEEWAY;
@@ -245,8 +246,9 @@ fn start_multishot(app: &mut EditorApp, ctx: &Context, m: VideoModel, total: f64
     let Some(frame) = sb.shots.first().and_then(|s| s.frame.clone()) else { return };
     let prompt = app.reshoot.bd.multishot.clone();
     let aspect = app.project.aspect;
+    let res = app.ai.settings.video_resolution.clone();
     app.reshoot.refusal = None;
-    app.reshoot.animate_job = Some(Task::spawn(ctx.clone(), move |cancel, report| match breakdown::generate_multishot(&Client::new(key), &frame, &prompt, &m, total, aspect, &sb.dir, cancel, report) {
+    app.reshoot.animate_job = Some(Task::spawn(ctx.clone(), move |cancel, report| match breakdown::generate_multishot(&Client::new(key), &frame, &prompt, &m, total, aspect, &res, &sb.dir, cancel, report) {
         Ok(g) => Ok(g.map(Animated::Done)),
         Err(e) => match reshoot::refusal(&e) {
             Some(f) => Ok(Some(Animated::Refused { model: f.model.clone(), reason: f.reason.clone() })),
@@ -293,6 +295,7 @@ fn start_draw(app: &mut EditorApp, ctx: &Context) {
 fn start_animate(app: &mut EditorApp, ctx: &Context, m: VideoModel) {
     let Some(key) = app.ai.settings.api_key() else { return };
     let Some(mut sb) = app.reshoot.sb.clone() else { return };
+    sb.resolution = app.ai.settings.video_resolution.clone();
     // Motion may have been edited after drawing.
     sb.shots[0].motion = app.reshoot.motion.trim().to_string();
     if let Some(a) = &app.reshoot.drawn_accessory {
@@ -625,7 +628,8 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                 }
             });
 
-            if let Some(sb) = app.reshoot.sb.clone().filter(|_| frame.is_some()) {
+            if let Some(mut sb) = app.reshoot.sb.clone().filter(|_| frame.is_some()) {
+                sb.resolution = app.ai.settings.video_resolution.clone();
                 crate::ui::video_gen::ensure_models(app, ui.ctx());
                 let models: Vec<VideoModel> = app.video_gen.models.iter().filter(|m| m.first_frame).cloned().collect();
                 let Some(m) = models.iter().find(|m| m.id == app.ai.settings.video_model).cloned().or_else(|| models.first().cloned()) else {
@@ -645,6 +649,14 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                                 set_video_model(app, &x.id);
                             }
                         }
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Resolution");
+                    crate::ui::video_gen::resolution_picker(ui, app, "reshoot-res", |k| {
+                        let mut s = sb.clone();
+                        s.resolution = k.to_string();
+                        reshoot::estimate_animation(&s, &m)
                     });
                 });
 
@@ -907,7 +919,8 @@ fn breakdown_ui(ui: &mut Ui, app: &mut EditorApp, total: f64, is_busy: bool) {
         }
         return;
     }
-    let Some(sb) = sb else { return };
+    let Some(mut sb) = sb else { return };
+    sb.resolution = app.ai.settings.video_resolution.clone();
     crate::ui::video_gen::ensure_models(app, &ctx);
     let all: Vec<VideoModel> = app.video_gen.models.iter().filter(|m| m.first_frame).cloned().collect();
     let models = if one_clip { breakdown::multishot_models(&all, total) } else { all };
@@ -918,10 +931,16 @@ fn breakdown_ui(ui: &mut Ui, app: &mut EditorApp, total: f64, is_busy: bool) {
     let m = models.iter().find(|m| m.id == app.ai.settings.video_model).cloned().unwrap_or_else(|| models[0].clone());
     let todo: Vec<usize> = (0..n).filter(|&i| app.reshoot.bd.generated.get(i).is_none_or(Option::is_none)).collect();
     let aspect = app.project.aspect;
-    let price = |x: &VideoModel| -> String {
-        let c = if one_clip { breakdown::estimate_multishot(x, total, aspect) } else { storyboard::estimate_video_cost(&sb, &todo, x, false).map(|(c, _)| c) };
-        c.map_or("price on openrouter.ai".into(), |c| format!("≈ ${c:.2}"))
+    let cost = |x: &VideoModel, res: &str| -> Option<f64> {
+        if one_clip {
+            breakdown::estimate_multishot(x, total, aspect, res)
+        } else {
+            let mut s = sb.clone();
+            s.resolution = res.to_string();
+            storyboard::estimate_video_cost(&s, &todo, x, false).map(|(c, _)| c)
+        }
     };
+    let price = |x: &VideoModel| -> String { cost(x, &sb.resolution).map_or("price on openrouter.ai".into(), |c| format!("≈ ${c:.2}")) };
     ui.horizontal(|ui| {
         ui.label("Video model");
         egui::ComboBox::from_id_salt("reshoot-bd-vmodel").selected_text(&m.id).width(360.0).show_ui(ui, |ui| {
@@ -931,6 +950,10 @@ fn breakdown_ui(ui: &mut Ui, app: &mut EditorApp, total: f64, is_busy: bool) {
                 }
             }
         });
+    });
+    ui.horizontal(|ui| {
+        ui.label("Resolution");
+        crate::ui::video_gen::resolution_picker(ui, app, "reshoot-bd-res", |k| cost(&m, k));
     });
     if one_clip {
         ui.label(widgets::dim(format!("Only models that can make {:.0} s in one clip are listed. Multi-shot prompts work best on Seedance; keep a run to 10–15 s.", total.ceil())).small());
