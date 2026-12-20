@@ -103,6 +103,10 @@ pub struct Details {
     pub notify_subscribers: bool,
     pub show_likes: bool,
     pub thumbnail: Option<PathBuf>,
+    /// The search keywords ✨ Write with AI found and worked into the title and description
+    /// (comma-separated; not sent to YouTube, shown so the user can check them).
+    #[serde(default)]
+    pub keywords: String,
 }
 
 impl Default for Details {
@@ -122,6 +126,7 @@ impl Default for Details {
             notify_subscribers: true,
             show_likes: true,
             thumbnail: None,
+            keywords: String::new(),
         }
     }
 }
@@ -377,10 +382,11 @@ pub fn write_with_ai(project: &Project, draft: &Details) -> Result<Details> {
         "type": "object",
         "properties": {
             "title": { "type": "string" },
+            "keywords": { "type": "array", "items": { "type": "string" } },
             "description": { "type": "string" },
             "tags": { "type": "array", "items": { "type": "string" } }
         },
-        "required": ["title", "description", "tags"],
+        "required": ["title", "keywords", "description", "tags"],
         "additionalProperties": false
     });
     let facts = json!({
@@ -393,9 +399,10 @@ pub fn write_with_ai(project: &Project, draft: &Details) -> Result<Details> {
         "uses_ai_visuals": uses_ai_media(project),
     });
     let messages = json!([
-        { "role": "system", "content": "You write YouTube upload details for a video creator. Return JSON with title, description and tags.\n\
-- Title: under 70 characters, compelling and accurate, the artist and song name first when known (e.g. \"Artist - Song (Official Music Video)\"). No clickbait, no emoji spam, never use < or >.\n\
-- Description: 2–3 short opening lines that hook the viewer and say what the video is, then keep the draft's chapter list (timestamps exactly as given, first 0:00) and lyrics unchanged if present. Add 3–5 relevant hashtags on the last line. Under 4500 characters. Never use < or >. Don't invent facts (release dates, labels, links, credits) that aren't in the input.\n\
+        { "role": "system", "content": "You write YouTube upload details for a video creator. Return JSON with title, keywords, description and tags.\n\
+- Keywords first: from the title, lyrics and project, pick the 5–8 phrases people would actually search for this video (artist, song, genre, mood, the story's images), most important first.\n\
+- Title: under 70 characters, containing the main keyword, compelling and accurate, the artist and song name first when known (e.g. \"Artist - Song (Official Music Video)\"). No clickbait, no emoji spam, never use < or >.\n\
+- Description: 2–3 short opening lines that hook the viewer and say what the video is, using the main keyword in the first sentence and 3–5 of the keywords naturally (no keyword lists, no stuffing; the first two lines show in search), then keep the draft's chapter list (timestamps exactly as given, first 0:00) and lyrics unchanged if present. Add 3–5 relevant hashtags on the last line. Under 4500 characters. Never use < or >. Don't invent facts (release dates, labels, links, credits) that aren't in the input.\n\
 - Tags: 10–20 search phrases people would type, most specific first, together under 450 characters.\n\
 If uses_ai_visuals is true, you may say the visuals were created with AI." },
         { "role": "user", "content": facts.to_string() }
@@ -411,7 +418,8 @@ If uses_ai_visuals is true, you may say the visuals were created with AI." },
     while tags_length(&tags) > TAGS_MAX {
         tags.pop();
     }
-    Ok(Details { title, description, tags: tags.join(", "), ..draft.clone() })
+    let keywords: Vec<String> = v["keywords"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(|s| s.trim().replace(['<', '>'], ""))).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
+    Ok(Details { title, description, tags: tags.join(", "), keywords: keywords.join(", "), ..draft.clone() })
 }
 
 // ── uploading ────────────────────────────────────────────────────────────────
