@@ -21,6 +21,9 @@ pub struct ReshootUi {
     src: Source,
     description: String,
     motion: String,
+    /// The user's short idea for the scene, turned into the prompts by ✨ Regenerate.
+    idea: String,
+    prompt_job: Option<Task<reshoot::Prompts>>,
     lead: bool,
     keep_look: bool,
     redo_lipsync: bool,
@@ -104,7 +107,7 @@ fn has_accessory(app: &EditorApp) -> bool {
 
 fn busy(app: &EditorApp) -> bool {
     let r = &app.reshoot;
-    r.draw_job.is_some() || r.animate_job.is_some() || r.bd.plan_job.is_some() || r.bd.draw_job.is_some() || r.bd.animate_job.is_some()
+    r.draw_job.is_some() || r.animate_job.is_some() || r.prompt_job.is_some() || r.bd.plan_job.is_some() || r.bd.draw_job.is_some() || r.bd.animate_job.is_some()
 }
 
 /// A small "📋" button that copies `text`; true when clicked.
@@ -139,6 +142,22 @@ fn start_plan(app: &mut EditorApp, ctx: &Context, total: f64) {
     app.reshoot.bd.plan_job = Some(Task::spawn(ctx.clone(), move |_, report| {
         report(0.2, &format!("Writing {} shots…", lengths.len()));
         Ok(Some(breakdown::plan(&Client::new(key), &model, &src, &desc, &motion, &lengths)?))
+    }));
+}
+
+/// Writes the scene and motion prompts from the user's short idea (≈ 1¢).
+fn start_prompts(app: &mut EditorApp, ctx: &Context, seconds: f64) {
+    let Some(key) = app.ai.settings.api_key() else {
+        app.notify_error(crate::ai::openrouter::NO_KEY);
+        app.ai.open_settings(ctx);
+        return;
+    };
+    let r = &app.reshoot;
+    let (src, idea, desc, motion) = (r.src.clone(), r.idea.clone(), r.description.clone(), r.motion.clone());
+    let model = app.ai.settings.edit_model.clone();
+    app.reshoot.prompt_job = Some(Task::spawn(ctx.clone(), move |_, report| {
+        report(0.3, "Writing the scene and motion prompts…");
+        Ok(Some(reshoot::write_prompts(&Client::new(key), &model, &src, &idea, seconds, &desc, &motion)?))
     }));
 }
 
@@ -380,6 +399,21 @@ fn poll_breakdown(app: &mut EditorApp) {
 
 pub fn poll(app: &mut EditorApp, ctx: &Context) {
     poll_breakdown(app);
+    if let Some(state) = app.reshoot.prompt_job.as_ref().and_then(Task::take_finished) {
+        app.reshoot.prompt_job = None;
+        match state {
+            TaskState::Done(p) => {
+                let r = &mut app.reshoot;
+                r.spent += p.cost;
+                r.description = p.description;
+                r.motion = p.motion;
+                r.lead = p.cast_in_shot;
+                r.accessory.wearer = reshoot::default_wearer(&r.src, &r.description);
+            }
+            TaskState::Failed(e) => app.notify_error(format!("Regenerate prompts: {e}")),
+            _ => {}
+        }
+    }
     if let Some(state) = app.reshoot.draw_job.as_ref().and_then(Task::take_finished) {
         app.reshoot.draw_job = None;
         match state {
@@ -482,6 +516,31 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                 breakdown_ui(ui, app, c.duration, is_busy);
                 return;
             }
+            // A short idea → full scene and motion prompts.
+            let mut regenerate = false;
+            ui.add_enabled_ui(!is_busy, |ui| {
+                ui.label("Describe the scene in a few words");
+                let resp = ui.add(TextEdit::singleline(&mut app.reshoot.idea).desired_width(440.0).hint_text("e.g. Aidan wakes up and pulls off his VR headset, startled"));
+                let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let can = !app.reshoot.idea.trim().is_empty();
+                let clicked = ui
+                    .add_enabled(can, Button::new(format!("✨ Regenerate scene & motion prompts (≈ ${PLAN_PRICE:.2})")))
+                    .on_hover_text("A language model writes the scene and motion prompts below from your idea, keeping the storyboard's style, cast, wardrobe and setting. You can still edit them before drawing.")
+                    .on_disabled_hover_text("Type a short description of the scene first")
+                    .clicked();
+                regenerate = can && (clicked || enter);
+            });
+            if let Some(job) = &app.reshoot.prompt_job {
+                let text = job.progress().map(|(_, t)| t).unwrap_or_else(|| "Writing the prompts…".into());
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(text);
+                });
+            }
+            if regenerate {
+                start_prompts(app, ctx, c.duration);
+            }
+            ui.add_space(4.0);
             ui.add_enabled_ui(!is_busy, |ui| {
                 ui.horizontal(|ui| {
                     ui.label("What the new shot shows");

@@ -105,6 +105,77 @@ pub fn one_shot(project: &Project, src: &Source, description: &str, motion: &str
     }
 }
 
+// ── writing the prompts from a short idea ───────────────────────────────────
+
+const PROMPT_SYSTEM: &str = "You write the two prompts for ONE realistic AI music-video shot: the scene prompt (the first frame, for an image model) and the motion prompt (for an image-to-video model). \
+You get the user's short idea for the new shot, the shot's length, the video's style, the cast names, and the shot it replaces.\n\
+- description: the FIRST frame as a real photograph, in short plain literal sentences: the shot type first (Close up, Medium shot, Wide shot…), who, what they are doing at that instant, where, the light source and the lens (85mm for faces, 35mm for rooms). \
+Follow the user's idea; keep anything it doesn't change (wardrobe, setting, time of day, light, palette) from the replaced shot and the style. Add small real-world details (natural skin texture, loose strands of hair, creases). \
+Name a cast member exactly as given whenever they are in the shot, and never name one who isn't. Phones, monitors and signs are blank or a soft glow: no readable text, letters or logos. End with: No readable text or logos.\n\
+- motion: ONE simple camera move and ONE action that fit the length (1-2 s: almost still; 3-4 s: one clear action with a slow move; 5 s or more: one continuous move with a small arc of action). \
+Physically plausible, no whip pans or spins on faces. If a named person is in the shot, add: Their face, skin tone and features stay exactly the same throughout. End with: One continuous shot, no cuts.\n\
+- cast_in_shot: true when any named cast member appears in the shot.\n\
+Never name real celebrities or brands. Keep it classy, non-explicit.";
+
+/// The chat messages for [`write_prompts`].
+pub fn prompt_messages(idea: &str, seconds: f64, style: &str, cast: &[String], old_description: &str, old_motion: &str) -> serde_json::Value {
+    let user = format!(
+        "Idea for the new shot: {}\nLength: {:.1} s\nStyle of the video: {}\nCast (name them exactly): {}\nThe shot it replaces: {}\nIts motion: {}",
+        idea.trim(),
+        seconds,
+        if style.trim().is_empty() { "(not given)" } else { style.trim() },
+        if cast.is_empty() { "(none)".to_string() } else { cast.join(", ") },
+        if old_description.trim().is_empty() { "(none)" } else { old_description.trim() },
+        if old_motion.trim().is_empty() { "(none)" } else { old_motion.trim() },
+    );
+    serde_json::json!([{ "role": "system", "content": PROMPT_SYSTEM }, { "role": "user", "content": user }])
+}
+
+pub fn prompt_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "description": { "type": "string" },
+            "motion": { "type": "string" },
+            "cast_in_shot": { "type": "boolean" }
+        },
+        "required": ["description", "motion", "cast_in_shot"],
+        "additionalProperties": false
+    })
+}
+
+/// New scene and motion prompts for the reshoot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prompts {
+    pub description: String,
+    pub motion: String,
+    pub cast_in_shot: bool,
+    pub cost: f64,
+}
+
+/// Reads the model's reply.
+pub fn parse_prompts(v: &serde_json::Value, cost: f64) -> Result<Prompts> {
+    let s = |k: &str| v[k].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+    let (description, motion) = (s("description"), s("motion"));
+    if description.is_empty() || motion.is_empty() {
+        bail!("the prompts came back empty");
+    }
+    Ok(Prompts { description, motion, cast_in_shot: v["cast_in_shot"].as_bool().unwrap_or(true), cost })
+}
+
+/// Writes the scene and motion prompts from the user's short `idea` with the editor model
+/// (≈ 1¢), keeping the storyboard's style and cast and what the old shot looked like.
+pub fn write_prompts(client: &Client, model: &str, src: &Source, idea: &str, seconds: f64, old_description: &str, old_motion: &str) -> Result<Prompts> {
+    if idea.trim().is_empty() {
+        bail!("describe the scene first");
+    }
+    let sb = src.storyboard.as_ref();
+    let style = sb.map(|s| s.style.as_str()).unwrap_or("");
+    let cast: Vec<String> = sb.map(|s| s.cast.iter().map(|c| c.name.clone()).collect()).unwrap_or_default();
+    let (v, usage) = client.chat_json(model, prompt_messages(idea, seconds, style, &cast, old_description, old_motion), "reshoot_prompts", prompt_schema())?;
+    parse_prompts(&v, usage.cost)
+}
+
 /// A fresh folder for this reshoot, outside any storyboard folder (so re-assembling
 /// the storyboard never removes it).
 pub fn work_dir(project_path: Option<&Path>, clip: Id) -> PathBuf {
@@ -332,6 +403,23 @@ mod tests {
         assert_eq!(default_wearer(&src, "Close-up of Aishyla by the pool"), "Aishyla");
         assert_eq!(default_wearer(&src, "A wide shot of the skyline"), "Aidan B.");
         assert_eq!(default_wearer(&Source::default(), "Aishyla"), "");
+    }
+
+    #[test]
+    fn prompt_writer_gets_the_idea_style_and_cast() {
+        let m = prompt_messages("he pulls off the VR headset, startled", 6.0, "35mm, moody night", &["Aidan B.".into()], "Aidan B. asleep on a couch", "slow push-in");
+        let user = m[1]["content"].as_str().unwrap();
+        assert!(user.contains("Idea for the new shot: he pulls off the VR headset, startled"));
+        assert!(user.contains("Length: 6.0 s") && user.contains("Cast (name them exactly): Aidan B."));
+        assert!(user.contains("The shot it replaces: Aidan B. asleep on a couch") && user.contains("Its motion: slow push-in"));
+        assert!(m[0]["content"].as_str().unwrap().contains("One continuous shot, no cuts"));
+        let none = prompt_messages("a lightning strike", 2.0, "", &[], "", "");
+        assert!(none[1]["content"].as_str().unwrap().contains("Cast (name them exactly): (none)"));
+
+        let p = parse_prompts(&serde_json::json!({"description": " Close up.  Aidan B. wakes. ", "motion": "Push-in. One continuous shot, no cuts.", "cast_in_shot": true}), 0.004).unwrap();
+        assert_eq!(p.description, "Close up. Aidan B. wakes.");
+        assert!(p.cast_in_shot && (p.cost - 0.004).abs() < 1e-9);
+        assert!(parse_prompts(&serde_json::json!({"description": "", "motion": "x", "cast_in_shot": false}), 0.0).is_err());
     }
 
     #[test]
