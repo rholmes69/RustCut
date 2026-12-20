@@ -107,6 +107,17 @@ pub struct Details {
     /// (comma-separated; not sent to YouTube, shown so the user can check them).
     #[serde(default)]
     pub keywords: String,
+    /// What the video is, so titles and descriptions are about it (filled from the project
+    /// folder's treatment.md or theme.txt; editable in the form).
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub song: String,
+    #[serde(default)]
+    pub genre: String,
+    /// The video's logline or story, for the AI writer (not shown or sent to YouTube).
+    #[serde(default)]
+    pub story: String,
 }
 
 impl Default for Details {
@@ -127,6 +138,10 @@ impl Default for Details {
             show_likes: true,
             thumbnail: None,
             keywords: String::new(),
+            artist: String::new(),
+            song: String::new(),
+            genre: String::new(),
+            story: String::new(),
         }
     }
 }
@@ -308,13 +323,196 @@ fn clean_title(name: &str) -> String {
     t.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// What a video is about, read from the files next to the project.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SongFacts {
+    pub artist: String,
+    pub song: String,
+    pub genre: String,
+    pub story: String,
+    /// lyrics.txt's sung lines, for projects without lyric clips.
+    pub lyrics: Vec<String>,
+}
+
+/// "AIDAN B. – "Champagne Dreams". Sexy R&B / soul, 76 BPM. High above…" (a treatment or theme
+/// heading) → artist, song and the rest of the line.
+pub fn parse_heading(line: &str) -> Option<(String, String, String)> {
+    let line = line.trim().trim_start_matches('#').trim();
+    let open = line.find(['"', '“'])?;
+    let after = &line[open + line[open..].chars().next()?.len_utf8()..];
+    let close = after.find(['"', '”'])?;
+    let song = after[..close].trim().to_string();
+    let artist = line[..open].trim().trim_end_matches(['–', '—', '-', ':', ',']).trim().to_string();
+    if song.is_empty() || artist.is_empty() || artist.chars().count() > 60 {
+        return None;
+    }
+    let mut rest = after[close + after[close..].chars().next()?.len_utf8()..].trim_start_matches(['.', ',', ' ']).to_string();
+    if rest.starts_with('(') {
+        rest = rest.split_once(')').map(|(_, r)| r.trim_start_matches(['.', ',', ' ']).to_string()).unwrap_or_default();
+    }
+    Some((artist_case(&artist), song, rest.trim().to_string()))
+}
+
+/// "AIDAN B." → "Aidan B." (headings are often in capitals); mixed case is kept as typed.
+fn artist_case(a: &str) -> String {
+    if a.chars().any(|c| c.is_lowercase()) {
+        return a.to_string();
+    }
+    a.split(' ')
+        .map(|w| {
+            let mut c = w.chars();
+            match c.next() {
+                Some(f) => f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The genre at the start of "Sexy R&B / soul, 76 BPM. …" or "Sexy R&B / soul · 76 BPM · 3:25".
+fn genre_of(rest: &str) -> String {
+    let g = rest.split([',', '·', '|']).next().unwrap_or("").trim().trim_end_matches('.');
+    if g.chars().count() > 60 || g.to_ascii_lowercase().contains("bpm") {
+        String::new()
+    } else {
+        g.to_string()
+    }
+}
+
+/// At most `max` characters, cut at the end of a sentence where possible.
+fn sentences(s: &str, max: usize) -> String {
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.chars().count() <= max {
+        return s;
+    }
+    let cut: String = s.chars().take(max).collect();
+    match cut.rfind(". ") {
+        Some(i) if i > max / 3 => cut[..=i].to_string(),
+        _ => format!("{}…", cut.trim_end()),
+    }
+}
+
+/// The artist, song, genre, story and lyrics from `treatment.md`, `theme.txt` and `lyrics.txt`
+/// in `dirs` (the project's folder, the video's folder), first found wins.
+pub fn song_facts(dirs: &[PathBuf]) -> SongFacts {
+    let mut f = SongFacts::default();
+    for dir in dirs {
+        if f.song.is_empty() {
+            if let Ok(t) = std::fs::read_to_string(dir.join("treatment.md")) {
+                let mut lines = t.lines();
+                if let Some((a, s, rest)) = lines.next().and_then(parse_heading) {
+                    f.artist = a;
+                    f.song = s;
+                    f.genre = genre_of(if rest.is_empty() { lines.next().unwrap_or("") } else { &rest });
+                    // The paragraph under "## Logline".
+                    let mut it = t.lines().skip_while(|l| !l.trim().eq_ignore_ascii_case("## logline")).skip(1);
+                    let para: Vec<&str> = it.by_ref().skip_while(|l| l.trim().is_empty()).take_while(|l| !l.trim().is_empty() && !l.starts_with('#')).collect();
+                    f.story = sentences(&para.join(" "), 500);
+                }
+            }
+        }
+        if f.song.is_empty() || f.story.is_empty() {
+            if let Ok(t) = std::fs::read_to_string(dir.join("theme.txt")) {
+                if let Some((a, s, rest)) = t.lines().next().and_then(parse_heading) {
+                    if f.song.is_empty() {
+                        f.artist = a;
+                        f.song = s;
+                        f.genre = genre_of(&rest);
+                    }
+                    if f.story.is_empty() {
+                        // After "…, 76 BPM." comes the story.
+                        let story = rest.split_once("BPM.").map(|(_, r)| r).unwrap_or("");
+                        f.story = sentences(story, 500);
+                    }
+                }
+            }
+        }
+        if f.lyrics.is_empty() {
+            if let Ok(t) = std::fs::read_to_string(dir.join("lyrics.txt")) {
+                f.lyrics = t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('[')).map(str::to_string).collect();
+            }
+        }
+    }
+    f
+}
+
+/// "Aidan B. - Champagne Dreams (Official Music Video)", or "(Lyric Video)" for lyric projects.
+pub fn standard_title(artist: &str, song: &str, lyric: bool) -> String {
+    let kind = if lyric { "Lyric Video" } else { "Official Music Video" };
+    let t = if artist.trim().is_empty() { format!("{} ({kind})", song.trim()) } else { format!("{} - {} ({kind})", artist.trim(), song.trim()) };
+    t.chars().take(TITLE_MAX).collect()
+}
+
+fn mentions(hay: &str, needle: &str) -> bool {
+    let norm = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let n = norm(needle);
+    n.is_empty() || norm(hay).contains(&n)
+}
+
+/// Makes sure the title, description and tags name the artist and song (the AI sometimes
+/// writes a generic "creative showcase" when it doesn't see them).
+pub fn ensure_identity(d: &mut Details, lyric: bool) {
+    let (artist, song) = (d.artist.trim().to_string(), d.song.trim().to_string());
+    if song.is_empty() {
+        return;
+    }
+    if !mentions(&d.title, &song) || !mentions(&d.title, &artist) {
+        d.title = standard_title(&artist, &song, lyric);
+    }
+    if !mentions(&d.description, &song) || !mentions(&d.description, &artist) {
+        let kind = if lyric { "the lyric video" } else { "the official music video" };
+        let by = if artist.is_empty() { String::new() } else { format!(" by {artist}") };
+        d.description = format!("\"{song}\"{by} – {kind}.\n\n{}", d.description.trim_start());
+        while d.description.len() > DESCRIPTION_MAX_BYTES {
+            d.description.pop();
+        }
+    }
+    let mut tags = tag_list(&d.tags);
+    let mut front: Vec<String> = Vec::new();
+    for t in [artist.clone(), song.clone(), format!("{artist} {song}").trim().to_string()] {
+        if !t.is_empty() && !tags.iter().any(|x| x.eq_ignore_ascii_case(&t)) && !front.iter().any(|x| x.eq_ignore_ascii_case(&t)) {
+            front.push(t);
+        }
+    }
+    front.extend(tags.drain(..));
+    while tags_length(&front) > TAGS_MAX {
+        front.pop();
+    }
+    d.tags = front.join(", ");
+}
+
+/// [`suggest_with`] with no project folder to read.
+pub fn suggest(project: &Project, keep: &Details) -> Details {
+    suggest_with(project, keep, &[])
+}
+
 /// Free first draft of the details from the project: title from its name, a description with
 /// chapters and lyrics, tags from the title, Music when it has a song, the AI disclosure
 /// when it uses AI footage, and its thumbnail. The user's choices (kids, visibility) are kept.
-pub fn suggest(project: &Project, keep: &Details) -> Details {
-    let title: String = clean_title(&project.name).chars().take(TITLE_MAX).collect();
+///
+/// `dirs` are folders to read the artist, song and story from (the project's and the video's):
+/// with them the title is "Artist - Song (Official Music Video)" and the description opens with
+/// the song, artist and logline.
+pub fn suggest_with(project: &Project, keep: &Details, dirs: &[PathBuf]) -> Details {
+    let facts = song_facts(dirs);
+    let artist = if keep.artist.trim().is_empty() { facts.artist.clone() } else { keep.artist.trim().to_string() };
+    let song = if keep.song.trim().is_empty() { facts.song.clone() } else { keep.song.trim().to_string() };
+    let genre = if keep.genre.trim().is_empty() { facts.genre.clone() } else { keep.genre.clone() };
+    let story = if facts.story.is_empty() { keep.story.clone() } else { facts.story.clone() };
+    let lyric = project.name.to_ascii_lowercase().contains("lyric");
+    let title: String = if song.is_empty() { clean_title(&project.name).chars().take(TITLE_MAX).collect() } else { standard_title(&artist, &song, lyric) };
     let mut description = String::new();
-    description.push_str(&title);
+    if song.is_empty() {
+        description.push_str(&title);
+    } else {
+        let by = if artist.is_empty() { String::new() } else { format!(" by {artist}") };
+        description.push_str(&format!("\"{song}\"{by} – {}.", if lyric { "the lyric video" } else { "the official music video" }));
+        if !story.is_empty() {
+            description.push_str("\n\n");
+            description.push_str(&sentences(&story, 300));
+        }
+    }
     let ch = chapters(project);
     if !ch.is_empty() {
         description.push_str("\n\n");
@@ -322,7 +520,10 @@ pub fn suggest(project: &Project, keep: &Details) -> Details {
             description.push_str(&format!("{} {}\n", timestamp(*s), n));
         }
     }
-    let lyrics = lyric_lines(project);
+    let mut lyrics = lyric_lines(project);
+    if lyrics.is_empty() {
+        lyrics = facts.lyrics.clone();
+    }
     if !lyrics.is_empty() {
         description.push_str(if ch.is_empty() { "\n\nLyrics:\n" } else { "\nLyrics:\n" });
         for l in &lyrics {
@@ -336,12 +537,26 @@ pub fn suggest(project: &Project, keep: &Details) -> Details {
     }
     let lower = title.to_ascii_lowercase();
     let mut tags: Vec<String> = Vec::new();
-    for part in title.split([' ', '-', '–', '|', '(', ')']).map(str::trim) {
+    if !song.is_empty() {
+        for t in [artist.clone(), song.clone(), format!("{artist} {song}").trim().to_string()] {
+            if !t.is_empty() {
+                tags.push(t);
+            }
+        }
+        // "Sexy R&B / soul" → "Sexy R&B", "soul", and "R&B music" style search phrases.
+        for g in genre.split('/').map(str::trim).filter(|g| g.chars().count() > 1) {
+            tags.push(g.to_string());
+            let core = g.split_whitespace().last().unwrap_or(g);
+            tags.push(format!("{core} music"));
+        }
+    }
+    // Without a known song, the title's words are the best guess at search terms.
+    for part in title.split([' ', '-', '–', '|', '(', ')']).map(str::trim).filter(|_| song.is_empty()) {
         if part.chars().count() > 2 && !["the", "and", "video", "music", "lyric", "official"].contains(&part.to_ascii_lowercase().as_str()) {
             tags.push(part.to_string());
         }
     }
-    let has_song = !project.music.is_empty();
+    let has_song = !project.music.is_empty() || !song.is_empty();
     if lower.contains("lyric") {
         tags.push("lyric video".into());
         tags.push("lyrics".into());
@@ -364,6 +579,10 @@ pub fn suggest(project: &Project, keep: &Details) -> Details {
         category: if has_song { "10".into() } else { keep.category.clone() },
         synthetic: uses_ai_media(project) || keep.synthetic,
         thumbnail: project.thumbnail.clone().filter(|t| t.is_file() && validate_thumb(t)).or_else(|| keep.thumbnail.clone()),
+        artist,
+        song,
+        genre,
+        story,
         ..keep.clone()
     }
 }
@@ -389,18 +608,30 @@ pub fn write_with_ai(project: &Project, draft: &Details) -> Result<Details> {
         "required": ["title", "keywords", "description", "tags"],
         "additionalProperties": false
     });
+    let lyric = project.name.to_ascii_lowercase().contains("lyric");
+    let mut lyrics = lyric_lines(project);
+    if lyrics.is_empty() {
+        lyrics = draft.description.split_once("Lyrics:").map(|(_, l)| l.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()).unwrap_or_default();
+    }
     let facts = json!({
+        "artist": draft.artist.trim(),
+        "song_title": draft.song.trim(),
+        "genre": draft.genre.trim(),
+        "story": draft.story.trim(),
+        "video_type": if lyric { "lyric video" } else { "official music video" },
+        "required_title": if draft.song.trim().is_empty() { String::new() } else { standard_title(&draft.artist, &draft.song, lyric) },
         "project_name": project.name,
         "duration_seconds": project.duration().round(),
         "draft_title": draft.title,
         "draft_description": draft.description,
         "draft_tags": draft.tags,
-        "lyrics": lyric_lines(project),
+        "lyrics": lyrics,
         "uses_ai_visuals": uses_ai_media(project),
     });
     let messages = json!([
         { "role": "system", "content": "You write YouTube upload details for a video creator. Return JSON with title, keywords, description and tags.\n\
-- Keywords first: from the title, lyrics and project, pick the 5–8 phrases people would actually search for this video (artist, song, genre, mood, the story's images), most important first.\n\
+- Accuracy first: the video is exactly what artist, song_title, genre, video_type, story and lyrics say. Name the artist and the song. Never write a generic title or description (\"creative showcase\", \"work in progress\", \"original project\"), and never call it a preview or work in progress. If required_title is given, use it as the title exactly.\n\
+- Keywords: from the artist, song, genre, story and lyrics, pick the 5–8 phrases people would actually search for this video (artist, song, genre, mood, the story's images), most important first.\n\
 - Title: under 70 characters, containing the main keyword, compelling and accurate, the artist and song name first when known (e.g. \"Artist - Song (Official Music Video)\"). No clickbait, no emoji spam, never use < or >.\n\
 - Description: 2–3 short opening lines that hook the viewer and say what the video is, using the main keyword in the first sentence and 3–5 of the keywords naturally (no keyword lists, no stuffing; the first two lines show in search), then keep the draft's chapter list (timestamps exactly as given, first 0:00) and lyrics unchanged if present. Add 3–5 relevant hashtags on the last line. Under 4500 characters. Never use < or >. Don't invent facts (release dates, labels, links, credits) that aren't in the input.\n\
 - Tags: 10–20 search phrases people would type, most specific first, together under 450 characters.\n\
@@ -419,7 +650,9 @@ If uses_ai_visuals is true, you may say the visuals were created with AI." },
         tags.pop();
     }
     let keywords: Vec<String> = v["keywords"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(|s| s.trim().replace(['<', '>'], ""))).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
-    Ok(Details { title, description, tags: tags.join(", "), keywords: keywords.join(", "), ..draft.clone() })
+    let mut out = Details { title, description, tags: tags.join(", "), keywords: keywords.join(", "), ..draft.clone() };
+    ensure_identity(&mut out, lyric);
+    Ok(out)
 }
 
 // ── uploading ────────────────────────────────────────────────────────────────
@@ -614,12 +847,67 @@ mod tests {
         assert_eq!(timestamp(3723.0), "1:02:03");
     }
 
+    #[test]
+    fn reads_the_artist_and_song() {
+        let (a, s, rest) = parse_heading("# AIDAN B. – \"Champagne Dreams\"").unwrap();
+        assert_eq!((a.as_str(), s.as_str(), rest.as_str()), ("Aidan B.", "Champagne Dreams", ""));
+        let (a, s, rest) = parse_heading("AIDAN B. – \"Champagne Dreams\". Sexy R&B / soul, 76 BPM. High above the city, he waits.").unwrap();
+        assert_eq!((a.as_str(), s.as_str()), ("Aidan B.", "Champagne Dreams"));
+        assert_eq!(genre_of(&rest), "Sexy R&B / soul");
+        let (_, s, rest) = parse_heading("Aishyla – “Bond Money” (remix). Trap soul, 130 BPM.").unwrap();
+        assert_eq!(s, "Bond Money");
+        assert_eq!(genre_of(&rest), "Trap soul");
+        assert!(parse_heading("LOOK: luxury nightlife").is_none());
+
+        let dir = std::env::temp_dir().join(format!("rc-yt-facts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("treatment.md"), "# AIDAN B. – \"Champagne Dreams\"\nSexy R&B / soul · 76 BPM · 3:25\n\n## Logline\nHigh above the city, Aidan B. has the condo.\nOne golden night out.\n\n## Concept\nx").unwrap();
+        std::fs::write(dir.join("lyrics.txt"), "[Verse 1]\nI'm feeling alive\n\n[Chorus]\nChampagne dreams").unwrap();
+        let f = song_facts(&[dir.clone()]);
+        assert_eq!((f.artist.as_str(), f.song.as_str(), f.genre.as_str()), ("Aidan B.", "Champagne Dreams", "Sexy R&B / soul"));
+        assert_eq!(f.story, "High above the city, Aidan B. has the condo. One golden night out.");
+        assert_eq!(f.lyrics, vec!["I'm feeling alive", "Champagne dreams"]);
+
+        let mut p = Project::default();
+        p.name = "Champagne Dreams v2".into();
+        let d = suggest_with(&p, &Details::default(), &[dir.clone()]);
+        assert_eq!(d.title, "Aidan B. - Champagne Dreams (Official Music Video)");
+        assert!(d.description.starts_with("\"Champagne Dreams\" by Aidan B. – the official music video.\n\nHigh above the city"), "{}", d.description);
+        assert!(d.description.contains("I'm feeling alive"));
+        assert_eq!(d.category, "10");
+        assert!(tag_list(&d.tags).starts_with(&["Aidan B.".to_string(), "Champagne Dreams".to_string(), "Aidan B. Champagne Dreams".to_string()]), "{}", d.tags);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn generic_ai_text_is_corrected() {
+        let mut d = Details {
+            title: "Creative Showcase - Work in Progress | Original Project".into(),
+            description: "Welcome to this creative showcase.".into(),
+            tags: "creative showcase, work in progress".into(),
+            artist: "Aidan B.".into(),
+            song: "Champagne Dreams".into(),
+            ..Default::default()
+        };
+        ensure_identity(&mut d, false);
+        assert_eq!(d.title, "Aidan B. - Champagne Dreams (Official Music Video)");
+        assert!(d.description.starts_with("\"Champagne Dreams\" by Aidan B."));
+        assert!(d.tags.starts_with("Aidan B., Champagne Dreams, Aidan B. Champagne Dreams, creative showcase"));
+        // A good AI title is kept.
+        let mut ok = Details { title: "Aidan B. – Champagne Dreams (Official Video) | R&B".into(), description: "Champagne Dreams by Aidan B.".into(), artist: "Aidan B.".into(), song: "Champagne Dreams".into(), ..Default::default() };
+        ensure_identity(&mut ok, false);
+        assert_eq!(ok.title, "Aidan B. – Champagne Dreams (Official Video) | R&B");
+    }
+
     /// Prints the free draft for a real project: `YT_PROJECT=<.rcproj> cargo test --lib youtube_suggest_live -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn youtube_suggest_live() {
-        let p = Project::load(Path::new(&std::env::var("YT_PROJECT").expect("YT_PROJECT=<.rcproj>"))).unwrap();
-        let d = suggest(&p, &Details::default());
+        let path = std::env::var("YT_PROJECT").expect("YT_PROJECT=<.rcproj>");
+        let p = Project::load(Path::new(&path)).unwrap();
+        let dirs: Vec<PathBuf> = Path::new(&path).parent().map(|d| vec![d.to_path_buf()]).unwrap_or_default();
+        let d = suggest_with(&p, &Details::default(), &dirs);
+        eprintln!("ARTIST: {}  SONG: {}  GENRE: {}\nSTORY: {}", d.artist, d.song, d.genre, d.story);
         eprintln!("TITLE: {}
 CATEGORY: {}  SYNTHETIC: {}  THUMB: {:?}
 TAGS: {}

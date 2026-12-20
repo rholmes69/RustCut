@@ -36,6 +36,23 @@ impl YouTubeUi {
     }
 }
 
+/// Folders to read the artist, song and story from: the project's, then the video's (and its parent).
+fn fact_dirs(app: &EditorApp) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut add = |d: Option<&std::path::Path>| {
+        if let Some(d) = d {
+            if !dirs.iter().any(|x| x == d) {
+                dirs.push(d.to_path_buf());
+            }
+        }
+    };
+    add(app.project_path.as_deref().and_then(|p| p.parent()));
+    let video = app.youtube.video.as_deref();
+    add(video.and_then(|v| v.parent()));
+    add(video.and_then(|v| v.parent()).and_then(|d| d.parent()));
+    dirs
+}
+
 /// Opens the form for `video` (or the last export), filled in from the project.
 pub fn open_for(app: &mut EditorApp, video: Option<PathBuf>) {
     let video = video.or_else(|| app.last_export.clone().filter(|p| p.is_file()));
@@ -44,10 +61,12 @@ pub fn open_for(app: &mut EditorApp, video: Option<PathBuf>) {
         y.video = video;
     }
     if y.filled_for.as_deref() != Some(app.project.name.as_str()) {
-        y.details = youtube::suggest(&app.project, &y.details);
+        let dirs = fact_dirs(app);
+        let y = &mut app.youtube;
+        y.details = youtube::suggest_with(&app.project, &y.details, &dirs);
         y.filled_for = Some(app.project.name.clone());
     }
-    y.open = true;
+    app.youtube.open = true;
 }
 
 pub fn poll(app: &mut EditorApp) {
@@ -237,6 +256,17 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
 
             let d = &mut y.details;
             ui.label(RichText::new("Details").strong());
+            egui::Grid::new("yt-who").num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
+                ui.label("Artist");
+                ui.add(TextEdit::singleline(&mut d.artist).desired_width(f32::INFINITY).hint_text("e.g. Aidan B."));
+                ui.end_row();
+                ui.label("Song");
+                ui.add(TextEdit::singleline(&mut d.song).desired_width(f32::INFINITY).hint_text("e.g. Champagne Dreams"));
+                ui.end_row();
+            });
+            if d.song.trim().is_empty() {
+                ui.label(widgets::dim("Add the artist and song so ✨ Write with AI writes about this video, not a generic one. ↺ Fill in from project reads them from the project folder's treatment.md or theme.txt."));
+            }
             ui.horizontal(|ui| {
                 ui.label("Title (required)");
                 counter(ui, d.title.trim().chars().count(), youtube::TITLE_MAX);
@@ -402,7 +432,10 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
         crate::ui::calendar::open_with(app, entry);
     }
     if refill {
-        app.youtube.details = youtube::suggest(&app.project, &app.youtube.details);
+        let dirs = fact_dirs(app);
+        // A fresh fill reads the artist and song again from the files.
+        let keep = Details { artist: String::new(), song: String::new(), genre: String::new(), story: String::new(), ..app.youtube.details.clone() };
+        app.youtube.details = youtube::suggest_with(&app.project, &keep, &dirs);
         app.youtube.filled_for = Some(app.project.name.clone());
     }
     if let Some((old, new)) = renamed {
@@ -414,6 +447,11 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
     if pick_video {
         if let Some(p) = crate::ui::gdrive::pick_video(app, "Choose the video to upload to YouTube") {
             app.youtube.video = Some(p);
+            // A video from another folder may say what the song is.
+            if app.youtube.details.song.trim().is_empty() {
+                let dirs = fact_dirs(app);
+                app.youtube.details = youtube::suggest_with(&app.project, &app.youtube.details, &dirs);
+            }
         }
     }
 }
