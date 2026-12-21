@@ -19,6 +19,7 @@ pub mod google;
 pub mod motion_graphics;
 pub mod music;
 pub mod preview;
+pub mod products;
 pub mod rough_cut;
 pub mod scene_todos;
 pub mod smart_audio;

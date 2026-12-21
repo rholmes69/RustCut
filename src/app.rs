@@ -80,6 +80,7 @@ pub struct EditorApp {
     pub goto: Option<String>,
     pub rough_cut: ui::rough_cut::RoughCutUi,
     pub scene_todos: ui::scene_todos::SceneTodosUi,
+    pub products: ui::products::ProductsUi,
     pub motion_graphics: ui::motion_graphics::MotionGraphicsUi,
     pub gdrive: ui::gdrive::DriveUi,
     pub google: ui::google::GoogleConnect,
@@ -150,6 +151,7 @@ impl EditorApp {
             goto: None,
             rough_cut: Default::default(),
             scene_todos: Default::default(),
+            products: Default::default(),
             motion_graphics: Default::default(),
             gdrive: Default::default(),
             google: Default::default(),
@@ -1016,6 +1018,7 @@ impl eframe::App for EditorApp {
         ui::color::scopes_window(ctx, self);
         ui::rough_cut::window(ctx, self);
         ui::scene_todos::window(ctx, self);
+        ui::products::window(ctx, self);
         ui::motion_graphics::window(ctx, self);
         ui::gdrive::window(ctx, self);
         ui::youtube::window(ctx, self);

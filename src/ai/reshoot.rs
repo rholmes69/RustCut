@@ -6,6 +6,7 @@ use crate::ai::image_gen;
 use crate::ai::openrouter::Client;
 use crate::ai::storyboard::{self, Shot, Storyboard};
 use crate::ai::video_gen::{self, Generated, VideoModel};
+pub use crate::affiliate::PlaceMode;
 use crate::media::ffmpeg::ProbeInfo;
 use crate::model::{Id, MediaKind, Project};
 use anyhow::{anyhow, bail, Result};
@@ -217,19 +218,22 @@ pub fn draw(client: &Client, sb: &mut Storyboard, model: &str, look: Option<&Pat
     Ok((frame, cost))
 }
 
-/// An accessory (sunglasses, a chain, a hat…) from a photo, put on a character in the
-/// reshoot: either edited into the current frame (the scene stays as it is) or drawn
-/// into a new still from the shot's prompt.
+/// An accessory or product (sunglasses, a shirt, champagne coupes, a vase…) from a photo,
+/// put into the reshoot: worn by a character, held in hand, or placed in the scene; either
+/// edited into the current frame (the scene stays as it is) or drawn into a new still from
+/// the shot's prompt. Logos and text on the item are always left off.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Accessory {
     /// The photo of the accessory.
     pub image: PathBuf,
-    /// Who wears it, as named in the shot ("Aishyla"); empty = the main character.
+    /// Who wears or holds it, as named in the shot ("Aishyla"); empty = the main character.
     pub wearer: String,
     /// What it is and where it goes ("rimless gradient sunglasses on her face").
     pub what: String,
     /// Edit the current frame instead of redrawing the scene from the prompt.
     pub edit_current: bool,
+    /// Worn, held or placed in the scene.
+    pub mode: PlaceMode,
 }
 
 impl Accessory {
@@ -240,33 +244,67 @@ impl Accessory {
 
     fn thing(&self) -> String {
         let t = self.what.trim();
-        if t.is_empty() { "accessory".into() } else { t.to_string() }
+        if t.is_empty() {
+            match self.mode {
+                PlaceMode::Wear => "accessory".into(),
+                PlaceMode::Hold | PlaceMode::Place => "product".into(),
+            }
+        } else {
+            t.to_string()
+        }
+    }
+
+    /// What changes in the frame, for the edit prompt.
+    fn change(&self) -> String {
+        let (who, thing) = (self.who(), self.thing());
+        match self.mode {
+            PlaceMode::Wear => format!(
+                "{who} now wears the {thing} shown in the second reference image. Copy it exactly: its shape, cut, colour, pattern, material, finish and size, fitted naturally to {who}'s body with the same drape and fabric, correct perspective, and reflections and shadows that match the scene's lighting."
+            ),
+            PlaceMode::Hold => format!(
+                "{who} now holds the {thing} shown in the second reference image naturally in hand, with a correct, relaxed grip and real-world scale. Copy it exactly: its shape, colour, material, finish and size, with reflections and shadows that match the scene's lighting."
+            ),
+            PlaceMode::Place => format!(
+                "the {thing} shown in the second reference image now stands in the scene on a natural surface where it belongs, at real-world scale, lit like the room, with correct perspective, contact shadows and reflections. Copy it exactly: its shape, colour, material, finish and size. No person in the frame changes."
+            ),
+        }
     }
 
     /// The prompt for editing the current frame (reference 1) with the accessory (reference 2).
     pub fn edit_prompt(&self) -> String {
         let (who, thing) = (self.who(), self.thing());
+        let people = match self.mode {
+            PlaceMode::Place => "every person's face, features, expression, skin tone, hair, pose and wardrobe".to_string(),
+            _ => format!("{who}'s face, features, expression, skin tone, hair and pose, the rest of the wardrobe, any other people"),
+        };
         format!(
-            "Edit the first reference image, a frame from a music video: {who} now wears the {thing} shown in the second reference image. \
-             Copy it exactly: its shape, frame, colour, lens tint, material, finish and size, fitted naturally to {who} with correct perspective, reflections and shadows that match the scene's lighting. \
-             Keep everything else exactly the same: {who}'s face, features, expression, skin tone, hair and pose, the wardrobe, any other people, the setting, lighting, colours, framing and camera angle. \
+            "Edit the first reference image, a frame from a music video: {} \
+             Keep everything else exactly the same: {people}, the setting, lighting, colours, framing and camera angle. \
              Do not copy any logo, brand mark, monogram or text from the second image; the {thing} has none. \
-             Photorealistic, the same aspect ratio as the first image, no added text."
+             Photorealistic, the same aspect ratio as the first image, no added text.",
+            self.change()
         )
     }
 
     /// The note for the accessory reference when redrawing from the prompt ("Reference image N …").
     pub fn redraw_note(&self) -> String {
-        format!(
-            "shows the {thing} {who} wears in this shot: copy its shape, frame, colour, lens tint, material and size exactly and fit it naturally; no logo, brand mark or text on it; ignore anything else in that image.",
-            thing = self.thing(),
-            who = self.who()
-        )
+        let (thing, who) = (self.thing(), self.who());
+        let role = match self.mode {
+            PlaceMode::Wear => format!("the {thing} {who} wears in this shot"),
+            PlaceMode::Hold => format!("the {thing} {who} holds in this shot"),
+            PlaceMode::Place => format!("the {thing} that stands in this scene"),
+        };
+        format!("shows {role}: copy its shape, colour, material, finish and size exactly and fit it naturally at real-world scale; no logo, brand mark or text on it; ignore anything else in that image.")
     }
 
-    /// Added to the motion prompt so the video model keeps the accessory on.
+    /// Added to the motion prompt so the video model keeps the accessory as it is.
     pub fn motion_note(&self) -> String {
-        format!("{} keeps wearing the {} throughout; it stays exactly the same and does not slip, change or disappear.", self.who(), self.thing())
+        let (who, thing) = (self.who(), self.thing());
+        match self.mode {
+            PlaceMode::Wear => format!("{who} keeps wearing the {thing} throughout; it stays exactly the same and does not slip, change or disappear."),
+            PlaceMode::Hold => format!("{who} keeps holding the {thing} throughout; it stays exactly the same shape and size and does not change, multiply or disappear."),
+            PlaceMode::Place => format!("The {thing} stays exactly where it is and exactly the same throughout; it does not move, change or disappear."),
+        }
     }
 }
 
@@ -381,7 +419,7 @@ mod tests {
 
     #[test]
     fn accessory_prompts_name_the_wearer_and_ban_logos() {
-        let a = Accessory { image: "glasses.png".into(), wearer: "Aishyla".into(), what: "rimless gradient sunglasses".into(), edit_current: true };
+        let a = Accessory { image: "glasses.png".into(), wearer: "Aishyla".into(), what: "rimless gradient sunglasses".into(), edit_current: true, ..Default::default() };
         let e = a.edit_prompt();
         assert!(e.contains("Aishyla now wears the rimless gradient sunglasses shown in the second reference image"));
         assert!(e.contains("Keep everything else exactly the same") && e.contains("logo"));
@@ -389,6 +427,26 @@ mod tests {
         assert!(a.motion_note().starts_with("Aishyla keeps wearing the rimless gradient sunglasses"));
         let blank = Accessory::default();
         assert!(blank.edit_prompt().contains("the main character now wears the accessory"));
+    }
+
+    #[test]
+    fn product_prompts_for_each_mode() {
+        let hold = Accessory { wearer: "Aishyla".into(), what: "crystal champagne coupe".into(), mode: PlaceMode::Hold, edit_current: true, ..Default::default() };
+        let e = hold.edit_prompt();
+        assert!(e.contains("Aishyla now holds the crystal champagne coupe shown in the second reference image naturally in hand"), "{e}");
+        assert!(e.contains("Do not copy any logo") && e.contains("Keep everything else exactly the same"));
+        assert!(hold.redraw_note().starts_with("shows the crystal champagne coupe Aishyla holds"));
+        assert!(hold.motion_note().starts_with("Aishyla keeps holding the crystal champagne coupe"));
+
+        let place = Accessory { what: "gold ice bucket".into(), mode: PlaceMode::Place, ..Default::default() };
+        let e = place.edit_prompt();
+        assert!(e.contains("the gold ice bucket shown in the second reference image now stands in the scene"), "{e}");
+        assert!(e.contains("No person in the frame changes") && e.contains("every person's face"));
+        assert!(place.motion_note().starts_with("The gold ice bucket stays exactly where it is"));
+        assert!(Accessory { mode: PlaceMode::Place, ..Default::default() }.edit_prompt().contains("the product shown"));
+
+        let wear = Accessory { wearer: "Aidan B.".into(), what: "ivory silk shirt".into(), ..Default::default() };
+        assert!(wear.edit_prompt().contains("same drape and fabric"));
     }
 
     #[test]
@@ -529,6 +587,7 @@ mod tests {
             wearer: std::env::var("ACC_WEARER").unwrap_or_default(),
             what: std::env::var("ACC_WHAT").unwrap_or_default(),
             edit_current: redraw.is_none(),
+            mode: std::env::var("ACC_MODE").ok().and_then(|m| PlaceMode::parse(&m)).unwrap_or_default(),
         };
         let mut sb = one_shot(&Project::default(), &Source::default(), redraw.as_deref().unwrap_or("x"), "", 4.0, false, Path::new(&out));
         let (path, cost) = draw_accessory(&client, &mut sb, &settings.image_model, Some(Path::new(&frame)), &acc).unwrap();
