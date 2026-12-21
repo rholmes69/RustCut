@@ -28,6 +28,7 @@ Honest note: YouTube says the title, description and thumbnail are what it reads
 Click **↺ Fill in from project** (free: chapters from the song sections, lyrics, tags, AI disclosure, thumbnail), then **✨ Write with AI**. It first picks 5–8 keywords people would search (artist, song, genre, mood, the story's images), puts the main one in the title and the first sentence, works 3–5 into the opening lines (the first two show in search), keeps the chapters and lyrics, and adds hashtags. The keywords show under Tags (**🔑 Keywords worked in**).
 Check: no invented facts (release dates, labels, credits), no keyword stuffing, under 5,000 bytes.
 Without the app: MCP `social_copy {engine: "local"}` (free, Ollama) or `{engine: "cloud"}` (≈ 1¢) writes a YouTube title, description and tags too.
+**Products:** if the project has affiliate products (🛍 Products), click **🛍 Products → Insert product links** in the form (MCP: `affiliate_description {description}`). It puts the Amazon disclosure on the first line and "🛍 Featured in this video" with timestamps and links after the intro. The upload is blocked without the disclosure. A paid product ticks **Includes paid promotion**. Draft the pinned comment too. See `/affiliate-products`.
 
 ## After the upload (the 🚀 checklist)
 When the upload finishes, the window shows the six steps with tick boxes. Steps already done before the upload are ticked.
@@ -43,6 +44,7 @@ The checklist lists the best moments (choruses and hooks first, up to 30 s each)
 2. `best_section {seconds: 30, apply: true}` for the strongest chorus, or trim by hand to a moment from the list.
 3. `auto_reframe` on the main clips so the singer stays in frame (quote the cost first). Add a line of text like "Full video on my channel ⬆" in the first seconds.
 4. `export_video` to a keyword name (`<artist>-<song>-short-1.mp4`).
+With products, the caption gets the line "🛍 Shop the look: links in the full video's description" (Shorts links aren't clickable), and the 🛍 Products window makes a "SHOP THE LOOK · LINK IN FULL VIDEO" banner for the Short.
 When the user uploads each Short, they set **Related video** to the long video in YouTube Studio (the API can't). Suggest spacing them a day or two apart.
 
 ### 6. End screen and cards (free, in YouTube Studio)

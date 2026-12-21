@@ -199,6 +199,19 @@ pub fn shorts_caption(d: &Details) -> String {
     format!("{} 🔥 Full video: tap the link above ⬆\n{}", d.title.trim(), tags.join(" "))
 }
 
+/// The Shorts caption for a video with affiliate products: Shorts descriptions can't hold
+/// clickable links, so it points to the full video's description.
+pub fn shorts_caption_for(d: &Details, project: &Project) -> String {
+    let c = shorts_caption(d);
+    if project.shop.products.is_empty() {
+        return c;
+    }
+    match c.split_once('\n') {
+        Some((first, tags)) => format!("{first}\n{}\n{tags}", crate::affiliate::SHORTS_LINE),
+        None => format!("{c}\n{}", crate::affiliate::SHORTS_LINE),
+    }
+}
+
 /// Good moments for Shorts: choruses and hooks first, then the most energetic sections, each
 /// trimmed to `max_len` seconds (YouTube Shorts are up to 3 minutes; 15–45 s works best).
 /// `(start, end, name)` in timeline seconds.
@@ -321,6 +334,12 @@ mod tests {
         assert!(!community_post(&bare, "u").contains("0:35"), "{}", community_post(&bare, "u"));
         let c = shorts_caption(&d());
         assert!(c.starts_with("Aidan B. - Champagne Dreams") && c.contains("#shorts #AidanB #ChampagneDreams"));
+        let mut p = Project::default();
+        assert_eq!(shorts_caption_for(&d(), &p), c);
+        p.shop.products.push(crate::affiliate::Product { id: 9, name: "Coupes".into(), ..Default::default() });
+        let with = shorts_caption_for(&d(), &p);
+        assert_eq!(with.lines().nth(1), Some(crate::affiliate::SHORTS_LINE));
+        assert!(with.ends_with("#shorts #AidanB #ChampagneDreams"));
     }
 
     #[test]

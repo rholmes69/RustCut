@@ -65,6 +65,10 @@ pub fn open_for(app: &mut EditorApp, video: Option<PathBuf>) {
         let y = &mut app.youtube;
         y.details = youtube::suggest_with(&app.project, &y.details, &dirs);
         y.filled_for = Some(app.project.name.clone());
+        if !app.project.shop.products.is_empty() {
+            let shop = crate::ui::products::settings(app);
+            youtube::insert_products(&mut app.youtube.details, &app.project, &shop);
+        }
     }
     app.youtube.open = true;
 }
@@ -129,6 +133,9 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
     let mut pick_video = false;
     let mut renamed: Option<(PathBuf, PathBuf)> = None;
     let project = app.project.clone();
+    let shop = crate::ui::products::settings(app);
+    let mut open_products = false;
+    let mut product_note: Option<String> = None;
     egui::Window::new(RichText::new("▶ Upload to YouTube").strong()).id(egui::Id::new("youtube")).open(&mut open).default_width(560.0).default_height(680.0).show(ctx, |ui| {
         let (y, g) = (&mut app.youtube, &mut app.google);
         if !g.can(SCOPE_YOUTUBE) {
@@ -201,7 +208,8 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
 
         // Leave room under the form for the problems list and the Upload button, so the
         // button stays on screen however tall the window gets.
-        let footer = 56.0 + 22.0 * youtube::validate(&y.details, y.video.as_deref(), localtime::now_unix()).len() as f32;
+        let n_problems = youtube::validate(&y.details, y.video.as_deref(), localtime::now_unix()).len() + youtube::product_problems(&y.details, &project, &shop).len();
+        let footer = 56.0 + 22.0 * n_problems as f32;
         let room = ctx.screen_rect().bottom() - ui.cursor().top() - footer - 24.0;
         ScrollArea::vertical().max_height(room.clamp(160.0, ctx.screen_rect().height() * 0.75)).show(ui, |ui| {
             // The file.
@@ -344,6 +352,22 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
             ui.label(RichText::new("Altered content").strong());
             ui.checkbox(&mut d.synthetic, "Contains realistic altered or synthetic content (e.g. made with AI)")
                 .on_hover_text("YouTube asks creators to disclose realistic people, places or events that were made or changed with AI. Ticked automatically when the project uses RustCut's AI shots.");
+            ui.checkbox(&mut d.paid_promotion, "Includes paid promotion (a brand paid for a product placement)")
+                .on_hover_text("YouTube's paid product placement disclosure. Ticked automatically when a product in 🛍 Products is marked Paid. Affiliate links alone still need the disclosure line in the description.");
+            if !project.shop.products.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("🛍 Products ({})", project.shop.products.len())).strong());
+                    if ui.button("Insert product links").on_hover_text("Puts the disclosure at the top and \"🛍 Featured in this video\" with timestamps and links after the intro (running it again replaces the list)").clicked() {
+                        let dropped = youtube::insert_products(d, &project, &shop);
+                        if dropped > 0 {
+                            product_note = Some(format!("{dropped} product line(s) didn't fit in YouTube's 5000-character description; shorten the description."));
+                        }
+                    }
+                    if ui.small_button("Edit products…").clicked() {
+                        open_products = true;
+                    }
+                });
+            }
             ui.separator();
 
             ui.label(RichText::new("Visibility").strong());
@@ -419,7 +443,8 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
         });
 
         ui.separator();
-        let problems = youtube::validate(&y.details, y.video.as_deref(), localtime::now_unix());
+        let mut problems = youtube::validate(&y.details, y.video.as_deref(), localtime::now_unix());
+        problems.extend(youtube::product_problems(&y.details, &project, &shop));
         for p in &problems {
             ui.colored_label(theme::DANGER, format!("• {p}"));
         }
@@ -431,6 +456,12 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
     });
     if !open {
         app.youtube.open = false;
+    }
+    if open_products {
+        crate::ui::products::open(app);
+    }
+    if product_note.is_some() {
+        app.youtube.error = product_note;
     }
     if let Some(entry) = to_calendar {
         crate::ui::calendar::open_with(app, entry);
@@ -531,7 +562,7 @@ fn after_upload(ui: &mut egui::Ui, ctx: &Context, p: &Published, d: &Details, pr
                                     ui.label(format!("• {} – {}  {}", youtube::timestamp(*s), youtube::timestamp(*e), name));
                                 }
                             }
-                            let caption = boost::shorts_caption(d);
+                            let caption = boost::shorts_caption_for(d, project);
                             ui.horizontal(|ui| {
                                 ui.label(widgets::dim(format!("Caption: {}", caption.replace('\n', " "))));
                                 if ui.small_button("📋").on_hover_text("Copy the caption").clicked() {

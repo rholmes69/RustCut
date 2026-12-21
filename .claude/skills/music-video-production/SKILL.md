@@ -192,6 +192,7 @@ To change a still later: edit `lyric-scenes.json`, rebuild, and add the visualiz
 - Report the cost table (stills, redraws, animation, b-roll; everything else free) and the backups.
 - **Deliver:** offer a Google Drive backup (video and project zip), a YouTube upload with the details filled in, and a release plan on Google Calendar: `/music-video` step 13. Ask before each; they act on the user's real accounts.
 - Optional extras to offer, quoted first: 2.39:1 cinema bars (free), a chorus lip-sync on the artist (`/lip-sync`, `/lipsync-clips`; paid).
+- **Affiliate products** (`/affiliate-products`): offer to list 2–6 products already on screen (outfits, glassware, décor) with the user's links and photos, add "Shop the look" cards and the end-card grid (free), and put the disclosure and links in the description. Placing a new product in a shot is paid: dry run and quote first.
 
 ## Gotchas
 - **`produce` rebuilds the whole main track**, so the outro card on Main is lost: re-add it (step 9.5) after any later `produce`. The intro on the upper track, the lyrics and the audio survive.

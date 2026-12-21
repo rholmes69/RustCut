@@ -10,11 +10,13 @@ pub struct Prefs {
     /// Show the colour-coded song-section band (verse, chorus, bridge…) under the timeline ruler.
     /// Music videos want it; films and other long edits usually don't.
     pub show_sections: bool,
+    /// Amazon tracking ID and the affiliate disclosure (🛍 Products).
+    pub affiliate: crate::affiliate::AffiliateSettings,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { show_sections: true }
+        Self { show_sections: true, affiliate: Default::default() }
     }
 }
 
@@ -50,7 +52,7 @@ mod tests {
         // Missing or unreadable files fall back to the defaults; unknown keys are ignored.
         assert_eq!(parse(""), Prefs::default());
         assert_eq!(parse(r#"{"future_option": 3}"#), Prefs::default());
-        let off = Prefs { show_sections: false };
+        let off = Prefs { show_sections: false, ..Default::default() };
         assert_eq!(parse(&serde_json::to_string(&off).unwrap()), off);
     }
 }

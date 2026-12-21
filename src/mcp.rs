@@ -220,6 +220,11 @@ impl<W: Write> Server<W> {
             "delete_scene_todo" => self.delete_scene_todo(a),
             "brand_kit" => self.brand_kit(a),
             "add_brand_asset" => self.add_brand_asset(a),
+            "products" => self.products(a),
+            "affiliate_settings" => self.affiliate_settings(a),
+            "place_product" => self.place_product(a, progress),
+            "product_cards" => self.product_cards(a),
+            "affiliate_description" => self.affiliate_description(a),
             _ => return Err(ToolError(format!("unknown tool: {name}"))),
         };
         self.history.commit(&self.project);
@@ -2774,6 +2779,261 @@ impl<W: Write> Server<W> {
             "hint": if src.performance { "This clip was lip-synced: run performance_shot on the new clip id to redo it." } else { "" } })))
     }
 
+    fn shop_json(&self) -> Value {
+        use crate::affiliate;
+        let s = crate::prefs::load().affiliate;
+        let products: Vec<Value> = affiliate::in_order(&self.project)
+            .into_iter()
+            .map(|(p, first)| {
+                let mut v = serde_json::to_value(p).unwrap_or_default();
+                v["on_screen"] = json!(p.spans(&self.project).iter().map(|(a, b)| json!([round3(*a), round3(*b)])).collect::<Vec<_>>());
+                v["first_seen"] = json!(first.map(round3));
+                v
+            })
+            .collect();
+        json!({
+            "amazon_tag": s.amazon_tag,
+            "tag_ok": affiliate::valid_tag(&s.amazon_tag),
+            "products": products,
+            "card_clips": self.project.shop.card_clips,
+            "end_grid": self.project.shop.end_grid,
+            "warnings": affiliate::checks(&self.project, &s, true),
+        })
+    }
+
+    fn products(&mut self, a: &Value) -> Result<Vec<Value>> {
+        use crate::affiliate::{self, Appearance, Category, Product};
+        let action = opt_str(a, "action")?.unwrap_or("list");
+        let tag = crate::prefs::load().affiliate.amazon_tag;
+        let appearance = |a: &Value| -> Result<Option<Appearance>> {
+            let Some(v) = a.get("appearance") else { return Ok(None) };
+            if let Some(c) = v.get("clip_id").and_then(Value::as_u64) {
+                return Ok(Some(Appearance::Clip(c)));
+            }
+            match (v.get("start").and_then(Value::as_f64), v.get("end").and_then(Value::as_f64)) {
+                (Some(s), Some(e)) if e > s => Ok(Some(Appearance::Span { start: s.max(0.0), end: e })),
+                _ => bail!("appearance needs clip_id, or start and end (seconds, end after start)"),
+            }
+        };
+        let fill = |p: &mut Product, a: &Value| -> Result<Vec<String>> {
+            let mut notes = Vec::new();
+            if let Some(v) = opt_str(a, "name")? {
+                p.name = v.trim().to_string();
+            }
+            if let Some(v) = opt_str(a, "brand")? {
+                p.brand = v.trim().to_string();
+            }
+            if let Some(v) = opt_str(a, "category")? {
+                p.category = Category::parse(v).ok_or_else(|| anyhow!("category must be menswear, womenswear, drinkware, home_decor, beverage or other"))?;
+            }
+            if let Some(v) = opt_str(a, "link")? {
+                let n = affiliate::normalize_link(v, &tag);
+                p.link = n.link;
+                p.asin = n.asin;
+                notes.extend(n.note.map(str::to_string));
+            }
+            if let Some(v) = opt_str(a, "photo")? {
+                let f = PathBuf::from(v);
+                if !f.is_file() {
+                    bail!("photo not found: {v}");
+                }
+                p.photo = Some(f);
+            }
+            if let Some(v) = opt_bool(a, "paid")? {
+                p.paid = v;
+            }
+            if let Some(v) = opt_str(a, "note")? {
+                p.note = v.to_string();
+            }
+            Ok(notes)
+        };
+        let mut notes = Vec::new();
+        match action {
+            "list" => {}
+            "add" => {
+                if opt_str(a, "name")?.is_none_or(|n| n.trim().is_empty()) {
+                    bail!("add needs a name");
+                }
+                let id = self.project.new_id();
+                let mut p = Product { id, ..Default::default() };
+                notes = fill(&mut p, a)?;
+                p.appearances.extend(appearance(a)?);
+                self.project.shop.products.push(p);
+                notes.insert(0, format!("added product {id}"));
+            }
+            "update" => {
+                let id = req_id(a, "product_id")?;
+                let app = appearance(a)?;
+                let p = self.project.shop.product_mut(id).ok_or_else(|| anyhow!("no product {id}"))?;
+                notes = fill(p, a)?;
+                if let Some(x) = app {
+                    if !p.appearances.contains(&x) {
+                        p.appearances.push(x);
+                    }
+                }
+                if opt_bool(a, "clear_appearances")?.unwrap_or(false) {
+                    p.appearances.clear();
+                }
+            }
+            "remove" => {
+                let id = req_id(a, "product_id")?;
+                let n = self.project.shop.products.len();
+                self.project.shop.products.retain(|p| p.id != id);
+                if self.project.shop.products.len() == n {
+                    bail!("no product {id}");
+                }
+            }
+            other => bail!("action must be list, add, update or remove, not `{other}`"),
+        }
+        let mut v = self.shop_json();
+        v["notes"] = json!(notes);
+        Ok(text_json(&v))
+    }
+
+    fn affiliate_settings(&mut self, a: &Value) -> Result<Vec<Value>> {
+        use crate::affiliate;
+        let tag = opt_str(a, "amazon_tag")?.map(|t| t.trim().to_lowercase());
+        if let Some(t) = &tag {
+            if !t.is_empty() && !affiliate::valid_tag(t) {
+                bail!("`{t}` doesn't look like an Amazon tracking ID (lowercase, ending in -20 or similar)");
+            }
+        }
+        let disclosure = opt_str(a, "disclosure")?.map(|d| d.trim().to_string());
+        if tag.is_some() || disclosure.is_some() {
+            crate::prefs::update(|p| {
+                if let Some(t) = tag {
+                    p.affiliate.amazon_tag = t;
+                }
+                if let Some(d) = disclosure {
+                    p.affiliate.disclosure = d;
+                }
+            });
+        }
+        let s = crate::prefs::load().affiliate;
+        Ok(text_json(&json!({ "amazon_tag": s.amazon_tag, "tag_ok": affiliate::valid_tag(&s.amazon_tag), "disclosure": s.disclosure() })))
+    }
+
+    fn place_product(&mut self, a: &Value, progress: Option<Value>) -> Result<Vec<Value>> {
+        use crate::affiliate::PlaceMode;
+        use crate::ai::reshoot;
+        let clip = req_id(a, "clip_id")?;
+        let pid = req_id(a, "product_id")?;
+        let c = self.project.clip(clip).cloned().ok_or_else(|| anyhow!("no clip {clip}"))?;
+        let product = self.project.shop.product(pid).cloned().ok_or_else(|| anyhow!("no product {pid}; add it with products first"))?;
+        let photo = product.photo.clone().filter(|f| f.is_file()).ok_or_else(|| anyhow!("product {pid} has no photo; set one with products update photo=…"))?;
+        let src = reshoot::find_source(&self.project, clip);
+        let description = opt_str(a, "description")?.map(str::to_string).unwrap_or_else(|| src.description());
+        let mode = match opt_str(a, "mode")? {
+            Some(m) => PlaceMode::parse(m).ok_or_else(|| anyhow!("mode must be wear, hold or place"))?,
+            None => product.category.default_mode(),
+        };
+        let edit_current = opt_bool(a, "edit_current")?.unwrap_or(true);
+        let acc = reshoot::Accessory {
+            image: photo,
+            wearer: opt_str(a, "who")?.map(str::to_string).unwrap_or_else(|| reshoot::default_wearer(&src, &description)),
+            what: opt_str(a, "what")?.map(str::to_string).unwrap_or_else(|| product.name.trim().to_string()),
+            edit_current,
+            mode,
+        };
+        let motion = format!("{} {}", opt_str(a, "motion")?.map(str::to_string).unwrap_or_else(|| src.motion()), acc.motion_note()).trim().to_string();
+        let still = opt_str(a, "still")?.map(PathBuf::from);
+        let dir = match still.as_ref().and_then(|s| s.parent()) {
+            Some(d) => d.to_path_buf(),
+            None => reshoot::work_dir(self.path.as_deref(), clip),
+        };
+        let mut sb = reshoot::one_shot(&self.project, &src, &description, &motion, c.duration, src.no_lead(), &dir);
+        let res = opt_str(a, "resolution")?.unwrap_or("480p");
+        sb.resolution = if res.eq_ignore_ascii_case("auto") { String::new() } else { res.to_string() };
+        let (settings, client) = self.ai_client()?;
+        let models = crate::ai::video_gen::list_models(&client)?;
+        let wanted = opt_str(a, "video_model")?.map(str::to_string).unwrap_or(settings.video_model.clone());
+        let m = models.iter().find(|m| m.id == wanted && m.first_frame).or_else(|| models.iter().find(|m| m.first_frame)).cloned().ok_or_else(|| anyhow!("no image-to-video model available"))?;
+        if opt_bool(a, "dry_run")?.unwrap_or(false) {
+            let still_cost = if still.is_some() { 0.0 } else { 0.07 };
+            let anim = reshoot::estimate_animation(&sb, &m);
+            return Ok(text_json(&json!({
+                "dry_run": true, "product": product.name, "mode": mode, "who": acc.wearer, "edit_current": edit_current,
+                "prompt": if edit_current { acc.edit_prompt() } else { acc.redraw_note() },
+                "video_model": m.id, "resolution": m.resolution_for(&sb.resolution), "seconds": round3(c.duration),
+                "estimate_usd": { "still": still_cost, "animation": anim.map(|x| (x * 1000.0).round() / 1000.0), "total": anim.map(|x| ((x + still_cost) * 1000.0).round() / 1000.0) },
+                "hint": "Ask the user before spending. Then call with still_only=true to draw the still (≈ 7¢), show it, and call again with still=<path> to animate.",
+            })));
+        }
+        let mut spent = 0.0;
+        match &still {
+            Some(s) => {
+                if !s.is_file() {
+                    bail!("still not found: {}", s.display());
+                }
+                sb.shots[0].frame = Some(s.clone());
+            }
+            None => {
+                let current = reshoot::current_look(&self.project, clip, &dir).ok();
+                let (_, cost) = reshoot::draw_accessory(&client, &mut sb, &settings.image_model, current.as_deref(), &acc)?;
+                spent += cost;
+            }
+        }
+        let frame = sb.shots[0].frame.clone();
+        if opt_bool(a, "still_only")?.unwrap_or(false) {
+            return Ok(text_json(&json!({ "still": frame, "product_photo": acc.image, "cost_usd": (spent * 1000.0).round() / 1000.0,
+                "hint": "Compare the still with the product photo, then call place_product again with still=<path> to animate and swap it in." })));
+        }
+        let cancel = AtomicBool::new(false);
+        let g = {
+            let mut notify = progress_notifier(&mut self.out, progress);
+            reshoot::animate(&client, &sb, &m, &cancel, &mut |p, s| notify(p, s))?.ok_or_else(|| anyhow!("cancelled"))?
+        };
+        spent += g.cost.unwrap_or(0.0);
+        let id = reshoot::apply(&mut self.project, clip, &g.path, g.info.clone())?;
+        crate::affiliate::add_clip_appearance(&mut self.project, pid, id);
+        Ok(text_json(&json!({ "still": frame, "video": g.path, "video_model": m.id, "resolution": m.resolution_for(&sb.resolution),
+            "cost_usd": (spent * 1000.0).round() / 1000.0, "clip": self.clip_json_by_id(id), "product_id": pid,
+            "hint": "The new clip is recorded as one of the product's appearances. Run product_cards to rebuild the cards." })))
+    }
+
+    fn product_cards(&mut self, a: &Value) -> Result<Vec<Value>> {
+        use crate::affiliate;
+        let dir = affiliate::cards_dir(self.path.as_deref());
+        if opt_bool(a, "remove")?.unwrap_or(false) {
+            let n = affiliate::remove_cards(&mut self.project);
+            return Ok(text_json(&json!({ "removed": n })));
+        }
+        let only: Option<Vec<Id>> = a.get("product_ids").and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_u64).collect());
+        let style = affiliate::CardStyle::saved();
+        let (n, mut warnings) = affiliate::add_cards(&mut self.project, only.as_deref(), &style, &dir)?;
+        let mut grid = None;
+        if opt_bool(a, "end_grid")?.unwrap_or(false) {
+            let (id, w) = affiliate::add_end_grid(&mut self.project, &style, &dir, opt_f64(a, "end_seconds")?.unwrap_or(10.0))?;
+            warnings.extend(w);
+            grid = Some(id);
+        }
+        let cards: Vec<Value> = self.project.shop.card_clips.iter().map(|c| self.clip_json_by_id(*c)).collect();
+        Ok(text_json(&json!({ "cards": n, "card_clips": cards, "end_grid": grid.map(|g| self.clip_json_by_id(g)), "folder": dir, "warnings": warnings,
+            "hint": "render_frame at a card's start + 1 s to check it sits clear of the lyrics." })))
+    }
+
+    fn affiliate_description(&mut self, a: &Value) -> Result<Vec<Value>> {
+        use crate::affiliate;
+        let s = crate::prefs::load().affiliate;
+        let block = affiliate::description_block(&self.project);
+        let mut out = json!({
+            "disclosure": s.disclosure(),
+            "block": block,
+            "pinned_comment": affiliate::pinned_comment(&self.project, &s),
+            "shorts_line": affiliate::SHORTS_LINE,
+            "paid_promotion": self.project.shop.any_paid(),
+            "warnings": affiliate::checks(&self.project, &s, self.project.shop.any_paid()),
+        });
+        if let Some(desc) = opt_str(a, "description")? {
+            let mut d = crate::youtube::Details { description: desc.to_string(), ..Default::default() };
+            let dropped = crate::youtube::insert_products(&mut d, &self.project, &s);
+            out["description"] = json!(d.description);
+            out["dropped_lines"] = json!(dropped);
+            out["problems"] = json!(crate::youtube::product_problems(&d, &self.project, &s));
+        }
+        Ok(text_json(&out))
+    }
+
     fn ai_client(&self) -> Result<(crate::ai::openrouter::AiSettings, crate::ai::openrouter::Client)> {
         let settings = crate::ai::openrouter::AiSettings::load();
         let client = crate::ai::openrouter::Client::from_settings(&settings).map_err(|_| {
@@ -3651,6 +3911,47 @@ fn tool_definitions() -> Vec<Value> {
             "duration": num("Clip length in seconds (default: the file's length, or 5 s for pictures)"),
             "folder": string("Kit folder (default: the one chosen in RustCut's Brand tab)"),
         }), &["asset"], edit.clone()),
+        tool("products", "Affiliate products", "The project's affiliate products (Amazon first): list them, or add / update / remove one. Each has a name, brand, category, link (Amazon product links are cleaned to /dp/ASIN?tag=<your tracking ID>), a photo (the user's or the brand's, never Amazon's), whether a brand paid for it, and where it's on screen (appearances: a clip, which it follows, or a start/end span). Returns every product with its on-screen spans and warnings. Free.", json!({
+            "action": { "type": "string", "enum": ["list", "add", "update", "remove"], "description": "Default list" },
+            "product_id": int("The product for update/remove"),
+            "name": string("Product name as shown on the card, e.g. 'Crystal champagne coupes'"),
+            "brand": string("Brand (optional)"),
+            "category": { "type": "string", "enum": ["menswear", "womenswear", "drinkware", "home_decor", "beverage", "other"] },
+            "link": string("Affiliate link: an Amazon product URL (gets your tracking ID), an amzn.to SiteStripe link, or another network's link"),
+            "photo": string("Path to a photo of the product (yours or the brand's)"),
+            "paid": boolean("A brand paid for the placement (YouTube's paid-promotion box)"),
+            "note": string("Free notes"),
+            "appearance": { "type": "object", "description": "Add where it's on screen: {clip_id} or {start, end} in seconds", "properties": { "clip_id": int("Clip id"), "start": num("Seconds"), "end": num("Seconds") }, "additionalProperties": false },
+            "clear_appearances": boolean("update: forget where it's on screen"),
+        }), &[], edit.clone()),
+        tool("affiliate_settings", "Affiliate settings", "Reads or sets the Amazon Associates tracking ID (e.g. yourname-20) and the disclosure line put at the top of descriptions (default: Amazon's required sentence). Saved for all projects. Free.", json!({
+            "amazon_tag": string("Amazon tracking ID, lowercase, ending in -20 (US)"),
+            "disclosure": string("Disclosure line (default: \"As an Amazon Associate I earn from qualifying purchases.\")"),
+        }), &[], edit.clone()),
+        tool("place_product", "Place a product in a shot (AI, paid)", "Puts an affiliate product from `products` into one clip: worn by a character, held in hand, or placed in the scene, copied from the product's photo with no logo or text (the on-screen card names it). Edits the current frame by default, then animates and swaps the clip in (rollback keeps the old one) and records the clip as one of the product's appearances. ALWAYS start with dry_run=true for the estimate and ask the user; then still_only=true (≈ 7¢), show the still, then still=<path> to animate (480p by default, ≈ 9–22¢ for 4 s).", json!({
+            "clip_id": int("The clip to put the product in"),
+            "product_id": int("The product from products"),
+            "mode": { "type": "string", "enum": ["wear", "hold", "place"], "description": "Default from the category: clothes are worn, drinkware held, décor placed" },
+            "who": string("Who wears or holds it, as named in the shot (default: the cast member in the shot)"),
+            "what": string("What it is, for the prompt (default: the product name)"),
+            "edit_current": boolean("Edit the current frame (default true); false redraws the scene from its prompt with the product"),
+            "description": string("Shot description when redrawing (default: the storyboard's)"),
+            "motion": string("Motion prompt (default: the storyboard's); a keep-it-unchanged note is added"),
+            "still_only": boolean("Only draw the still and return its path"),
+            "still": string("Animate this already-drawn still"),
+            "video_model": string("Image-to-video model id (default: AI settings)"),
+            "resolution": string("\"480p\" (default, cheapest), \"720p\", \"1080p\" or \"auto\""),
+            "dry_run": boolean("Return the prompt and estimate without spending"),
+        }), &["clip_id", "product_id"], json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })),
+        tool("product_cards", "Shop-the-look cards", "Adds (or rebuilds) a \"Shop the look\" card at the lower right each time a product is on screen: its photo, name, brand and 'link below', from 0.5 s into the appearance for up to 4 s with a slide and fade, in the brand kit's colours. end_grid=true also adds 'Featured in this video' (up to 6 products) on the left of the last seconds, leaving the right for YouTube's end screen. remove=true takes them all out. Free (FFmpeg).", json!({
+            "product_ids": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "Only these products (default all)" },
+            "end_grid": boolean("Also add the end-card grid"),
+            "end_seconds": num("How long the end grid shows, 3–20 s (default 10)"),
+            "remove": boolean("Remove all product cards and the end grid"),
+        }), &[], edit.clone()),
+        tool("affiliate_description", "Affiliate description text", "The text for posting: the disclosure, the '🛍 Featured in this video' block (timestamps and links in on-screen order), a pinned comment and the Shorts line. Pass the video's description to get it back with the disclosure on top and the product list after the intro (running it again replaces the list), plus any problems that should block the upload. Free; nothing is posted.", json!({
+            "description": string("The YouTube description to put the products into"),
+        }), &[], ro.clone()),
         tool("list_scene_todos", "List scene to-dos", "The project's to-do list of new scenes still to make: id, title, notes, status (todo / in_progress / done) and optional timeline spot `at` (seconds), plus done/total.", json!({}), &[], ro.clone()),
         tool("add_scene_todo", "Add scene to-do", "Adds a new scene to the end of the project's scene to-do list (saved in the .rcproj).", json!({
             "title": string("Short scene name, e.g. 'Choir solo in the rain'"),
@@ -3817,6 +4118,7 @@ pub const COPILOT_TOOLS: &[&str] = &[
     "apply_motion_preset", "export_srt", "export_lrc", "cost_report",
     "list_scene_todos", "add_scene_todo", "update_scene_todo", "delete_scene_todo", "brand_kit", "add_brand_asset",
     "social_assets", "social_copy", "pick_frames", "suggest_motion_prompt",
+    "products", "affiliate_settings", "product_cards", "affiliate_description",
 ];
 
 /// Why the Copilot may not run this call (paid options of otherwise free tools).
@@ -3919,7 +4221,7 @@ mod tests {
         assert!(s.handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let r = call(&mut s, 3, "tools/list", json!({}));
         let tools = r["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 82);
+        assert_eq!(tools.len(), 87);
         assert!(tools.iter().all(|t| t["inputSchema"]["type"] == "object"));
         assert_eq!(call(&mut s, 4, "ping", json!({}))["result"], json!({}));
     }
@@ -3976,6 +4278,46 @@ mod tests {
         let mut p = Project::default();
         assert!(b.call(&mut p, None, "social_assets", &json!({ "ai_background": true })).unwrap_err().contains("paid"));
         assert!(b.call(&mut p, None, "social_assets", &json!({ "brand": false, "dry_run": true })).is_ok());
+    }
+
+    #[test]
+    fn affiliate_tools() {
+        let mut s = Server::new(Vec::new());
+        let (err, out) = tool_call(&mut s, "products", json!({ "action": "add", "name": "Crystal coupes", "category": "drinkware",
+            "link": "https://www.amazon.com/Coupes/dp/B07XYZ1234/ref=sr_1?keywords=x", "appearance": { "start": 61.0, "end": 66.0 } }));
+        assert!(!err, "{out}");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        let p = &v["products"][0];
+        assert_eq!(p["asin"], "B07XYZ1234");
+        assert!(p["link"].as_str().unwrap().starts_with("https://www.amazon.com/dp/B07XYZ1234"));
+        assert_eq!(p["category"], "drinkware");
+        assert_eq!(p["on_screen"], json!([[61.0, 66.0]]));
+        let id = p["id"].as_u64().unwrap();
+        let (err, out) = tool_call(&mut s, "products", json!({ "action": "update", "product_id": id, "paid": true, "category": "nope" }));
+        assert!(err && out.contains("category"), "{out}");
+        let (err, out) = tool_call(&mut s, "products", json!({ "action": "update", "product_id": id, "paid": true }));
+        assert!(!err, "{out}");
+        assert!(s.project.shop.products[0].paid);
+
+        let (err, out) = tool_call(&mut s, "affiliate_description", json!({ "description": "A love song.\n\n#AidanB" }));
+        assert!(!err, "{out}");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert!(v["block"].as_str().unwrap().contains("1:01 Crystal coupes"));
+        assert!(v["pinned_comment"].as_str().unwrap().starts_with("Shop the look"));
+        let desc = v["description"].as_str().unwrap();
+        assert!(desc.contains("Featured in this video") && desc.ends_with("#AidanB"), "{desc}");
+        assert_eq!(v["paid_promotion"], true);
+
+        let (err, out) = tool_call(&mut s, "place_product", json!({ "clip_id": 999, "product_id": id, "dry_run": true }));
+        assert!(err && out.contains("no clip"), "{out}");
+        let (err, out) = tool_call(&mut s, "products", json!({ "action": "remove", "product_id": id }));
+        assert!(!err && s.project.shop.products.is_empty(), "{out}");
+
+        // Placing is paid: the Copilot may manage products but not place them.
+        let mut b = Bridge::default();
+        let mut p = Project::default();
+        assert!(b.call(&mut p, None, "place_product", &json!({ "clip_id": 1, "product_id": 2 })).unwrap_err().contains("isn't available"));
+        assert!(b.call(&mut p, None, "products", &json!({ "action": "list" })).is_ok());
     }
 
     #[test]

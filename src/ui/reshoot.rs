@@ -43,6 +43,9 @@ pub struct ReshootUi {
     accessory_open: bool,
     /// The accessory the current still was drawn with, kept on while animating.
     drawn_accessory: Option<reshoot::Accessory>,
+    /// The affiliate product being placed (🛍 Place a product…); the reshot clip is added
+    /// to its appearances when it's swapped in.
+    product: Option<Id>,
     bd: Breakdown,
 }
 
@@ -99,6 +102,27 @@ pub fn open(app: &mut EditorApp, clip: Id) {
 pub fn open_accessory(app: &mut EditorApp, clip: Id) {
     open(app, clip);
     app.reshoot.accessory_open = true;
+}
+
+/// Opens the window to put an affiliate product into `clip` (right-click → Place a product…
+/// or 🛍 Products → Place in a shot). With `product` = None the user picks one in the window.
+pub fn open_product(app: &mut EditorApp, clip: Id, product: Option<Id>) {
+    open_accessory(app, clip);
+    let pick = product.or_else(|| app.project.shop.products.first().map(|p| p.id));
+    if let Some(id) = pick {
+        use_product(app, id);
+    }
+}
+
+/// Fills the accessory section from product `id`: its photo, name and how it's shown.
+fn use_product(app: &mut EditorApp, id: Id) {
+    let Some(p) = app.project.shop.product(id).cloned() else { return };
+    let r = &mut app.reshoot;
+    r.product = Some(id);
+    r.accessory.image = p.photo.clone().unwrap_or_default();
+    r.accessory.what = p.name.trim().to_string();
+    r.accessory.mode = p.category.default_mode();
+    r.accessory.edit_current = true;
 }
 
 fn has_accessory(app: &EditorApp) -> bool {
@@ -447,6 +471,9 @@ pub fn poll(app: &mut EditorApp, ctx: &Context) {
                         app.assets.ensure(&m);
                     }
                     app.selection = Some(id);
+                    if let Some(pid) = app.reshoot.product {
+                        crate::affiliate::add_clip_appearance(&mut app.project, pid, id);
+                    }
                     let spent = app.reshoot.spent + g.cost.unwrap_or(0.0);
                     let redo = app.reshoot.redo_lipsync;
                     app.reshoot = ReshootUi::default();
@@ -696,12 +723,40 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
 
 /// The "🕶 Add an accessory from a photo" section of the one-shot reshoot.
 fn accessory_ui(ui: &mut Ui, app: &mut EditorApp) {
+    use crate::affiliate::PlaceMode;
     let cast = cast_names(app);
-    egui::CollapsingHeader::new("🕶 Add an accessory from a photo")
+    egui::CollapsingHeader::new("🕶 Add an accessory or 🛍 product from a photo")
         .id_salt("reshoot-accessory")
         .default_open(app.reshoot.accessory_open)
         .show(ui, |ui| {
-            ui.label(widgets::dim("Sunglasses, a chain, earrings, a hat… Put it on a character, then animate with this shot's prompt.").small());
+            ui.label(widgets::dim("Sunglasses, a shirt, champagne coupes, a vase… Put it on or in a character's hands, or in the scene, then animate with this shot's prompt.").small());
+            if !app.project.shop.products.is_empty() {
+                let current = app.reshoot.product.and_then(|id| app.project.shop.product(id)).map(|p| p.name.clone()).unwrap_or_else(|| "none".into());
+                let mut picked = None;
+                ui.horizontal(|ui| {
+                    ui.label("🛍 Product");
+                    egui::ComboBox::from_id_salt("reshoot-product").selected_text(current).width(220.0).show_ui(ui, |ui| {
+                        if ui.selectable_label(app.reshoot.product.is_none(), "none (not a product)").clicked() {
+                            picked = Some(None);
+                        }
+                        for p in &app.project.shop.products {
+                            if ui.selectable_label(app.reshoot.product == Some(p.id), &p.name).clicked() {
+                                picked = Some(Some(p.id));
+                            }
+                        }
+                    });
+                });
+                match picked {
+                    Some(Some(id)) => use_product(app, id),
+                    Some(None) => app.reshoot.product = None,
+                    None => {}
+                }
+            }
+            ui.horizontal(|ui| {
+                for m in [PlaceMode::Wear, PlaceMode::Hold, PlaceMode::Place] {
+                    ui.radio_value(&mut app.reshoot.accessory.mode, m, m.label());
+                }
+            });
             let image = app.reshoot.accessory.image.clone();
             ui.horizontal(|ui| {
                 if !image.as_os_str().is_empty() {
@@ -724,7 +779,11 @@ fn accessory_ui(ui: &mut Ui, app: &mut EditorApp) {
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Worn by");
+                        ui.label(match app.reshoot.accessory.mode {
+                            PlaceMode::Wear => "Worn by",
+                            PlaceMode::Hold => "Held by",
+                            PlaceMode::Place => "Near",
+                        });
                         ui.add(TextEdit::singleline(&mut app.reshoot.accessory.wearer).desired_width(120.0).hint_text("the main character"));
                         if !cast.is_empty() {
                             egui::ComboBox::from_id_salt("reshoot-acc-wearer").selected_text("cast").width(70.0).show_ui(ui, |ui| {
@@ -740,7 +799,7 @@ fn accessory_ui(ui: &mut Ui, app: &mut EditorApp) {
             });
             ui.add(TextEdit::singleline(&mut app.reshoot.accessory.what).desired_width(420.0).hint_text("What it is, e.g. rimless gradient sunglasses with silver arms"));
             ui.radio_value(&mut app.reshoot.accessory.edit_current, true, "Edit the current frame (the scene stays as it is)");
-            ui.radio_value(&mut app.reshoot.accessory.edit_current, false, "Redraw the scene from the prompt above, wearing it");
+            ui.radio_value(&mut app.reshoot.accessory.edit_current, false, "Redraw the scene from the prompt above, with it");
             ui.label(widgets::dim("Logos and text on the item are left off. Needs an image model that takes references (e.g. Gemini).").small());
         });
 }

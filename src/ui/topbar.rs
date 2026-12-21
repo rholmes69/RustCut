@@ -148,6 +148,12 @@ pub fn show(ctx: &Context, app: &mut EditorApp) {
                         app.scene_todos.open = true;
                         ui.close_menu();
                     }
+                    let n = app.project.shop.products.len();
+                    let shop_label = if n == 0 { "🛍 Products & affiliate links…".to_string() } else { format!("🛍 Products & affiliate links ({n})…") };
+                    if ui.button(shop_label).on_hover_text("Products shown in this video: links, Shop-the-look cards, the end-card grid and the description block").clicked() {
+                        crate::ui::products::open(app);
+                        ui.close_menu();
+                    }
                     if ui.button("📊 Scopes (histogram, waveform, vectorscope)…").clicked() {
                         app.color.scopes_open = true;
                         ui.close_menu();

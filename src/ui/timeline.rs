@@ -48,6 +48,7 @@ enum ClipMenu {
     HeyGen,
     Reshoot,
     Accessory,
+    Product,
     Replace,
     Versions,
     Preview,
@@ -720,6 +721,14 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
                             ui.close_menu();
                         }
                         if ui
+                            .button("🛍  Place a product in this shot (AI)…")
+                            .on_hover_text("Put an affiliate product from 🛍 Products into this shot (worn, held or in the scene), then re-animate it")
+                            .clicked()
+                        {
+                            pick(ClipMenu::Product);
+                            ui.close_menu();
+                        }
+                        if ui
                             .button("👄  Lip-sync to dialogue (AI)…")
                             .on_hover_text("Make the character's mouth match the voice clip over this shot (fal.ai)")
                             .clicked()
@@ -884,6 +893,14 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
             ClipMenu::HeyGen => crate::ui::heygen::open(app, &ctx, id),
             ClipMenu::Reshoot => crate::ui::reshoot::open(app, id),
             ClipMenu::Accessory => crate::ui::reshoot::open_accessory(app, id),
+            ClipMenu::Product => {
+                if app.project.shop.products.is_empty() {
+                    app.notify("Add the product in 🛍 Products first (link and photo), then place it.");
+                    crate::ui::products::open(app);
+                } else {
+                    crate::ui::reshoot::open_product(app, id, None);
+                }
+            }
             ClipMenu::Replace => crate::ui::replace::open(app, id),
             ClipMenu::Versions => crate::ui::clip_versions::open(app, id),
             ClipMenu::EditGraphic => crate::ui::motion_graphics::open_edit(app, id),

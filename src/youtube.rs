@@ -118,6 +118,9 @@ pub struct Details {
     /// The video's logline or story, for the AI writer (not shown or sent to YouTube).
     #[serde(default)]
     pub story: String,
+    /// The video includes paid product placement (YouTube's "Includes paid promotion").
+    #[serde(default)]
+    pub paid_promotion: bool,
 }
 
 impl Default for Details {
@@ -142,6 +145,7 @@ impl Default for Details {
             song: String::new(),
             genre: String::new(),
             story: String::new(),
+            paid_promotion: false,
         }
     }
 }
@@ -160,6 +164,41 @@ pub fn tag_list(tags: &str) -> Vec<String> {
 /// tags are separated by commas.
 pub fn tags_length(tags: &[String]) -> usize {
     tags.iter().map(|t| t.chars().count() + if t.contains(' ') { 2 } else { 0 }).sum::<usize>() + tags.len().saturating_sub(1)
+}
+
+/// Affiliate problems that block an upload of a video with products: the disclosure must be
+/// in the description's first lines, Amazon links need the tracking ID, and a paid product
+/// needs the paid-promotion box.
+pub fn product_problems(d: &Details, project: &Project, s: &crate::affiliate::AffiliateSettings) -> Vec<String> {
+    use crate::affiliate;
+    let shop = &project.shop;
+    let mut e = Vec::new();
+    if shop.products.is_empty() {
+        return e;
+    }
+    if !affiliate::disclosure_on_top(&d.description, s.disclosure()) {
+        e.push("Put the affiliate disclosure in the description's first lines (🛍 Insert product links).".to_string());
+    }
+    let untagged: Vec<&str> = shop.products.iter().filter(|p| d.description.contains(p.link.trim()) && !affiliate::link_has_tag(&p.link, &s.amazon_tag)).map(|p| p.name.trim()).collect();
+    if !untagged.is_empty() {
+        e.push(format!("Amazon link without your tracking ID: {} (fix it in 🛍 Products).", untagged.join(", ")));
+    }
+    if shop.any_paid() && !d.paid_promotion {
+        e.push("A brand paid for a product: tick \"Includes paid promotion\".".to_string());
+    }
+    e
+}
+
+/// Puts the disclosure and the product list into the description. Returns how many product
+/// lines didn't fit.
+pub fn insert_products(d: &mut Details, project: &Project, s: &crate::affiliate::AffiliateSettings) -> usize {
+    let block = crate::affiliate::description_block(project);
+    let (desc, dropped) = crate::affiliate::apply_to_description(&d.description, s.disclosure(), &block);
+    d.description = desc;
+    if project.shop.any_paid() {
+        d.paid_promotion = true;
+    }
+    dropped
 }
 
 /// Problems that would make YouTube refuse the upload, in the order the form shows the fields.
@@ -244,7 +283,11 @@ pub fn resource(d: &Details) -> Result<Value> {
         let t = localtime::LocalTime::parse(&d.publish_at)?;
         status["publishAt"] = json!(localtime::rfc3339_utc(t.to_unix()));
     }
-    Ok(json!({ "snippet": snippet, "status": status }))
+    let mut v = json!({ "snippet": snippet, "status": status });
+    if d.paid_promotion {
+        v["paidProductPlacementDetails"] = json!({ "hasPaidProductPlacement": true });
+    }
+    Ok(v)
 }
 
 // ── filling the form in from the project ─────────────────────────────────────
@@ -694,13 +737,26 @@ pub fn upload(video: &Path, details: &Details, cancel: &AtomicBool, report: &mut
     let size = std::fs::metadata(video).with_context(|| format!("reading {}", video.display()))?.len();
     report(0.0, "Connecting to YouTube…");
     let token = google::access_token(&account, SCOPE_YOUTUBE)?;
-    let body = resource(details)?;
-    let url = format!(
-        "{UPLOAD_API}/videos?uploadType=resumable&part=snippet,status&notifySubscribers={}",
-        details.notify_subscribers && details.visibility == Visibility::Public
-    );
+    let mut body = resource(details)?;
+    let url_for = |parts: &str| format!("{UPLOAD_API}/videos?uploadType=resumable&part={parts}&notifySubscribers={}", details.notify_subscribers && details.visibility == Visibility::Public);
+    let mut warnings = Vec::new();
     let mut progress = |n: u64| report(if size > 0 { 0.97 * n as f32 / size as f32 } else { 0.97 }, &format!("Uploading {} of {}", google::size_label(n), google::size_label(size)));
-    let mut up = Resumable::start(&account, SCOPE_YOUTUBE, token, &url, &body, crate::gdrive::mime_for(video), Some(size), cancel, &mut progress)?;
+    let mime = crate::gdrive::mime_for(video);
+    let mut up = if details.paid_promotion {
+        match Resumable::start(&account, SCOPE_YOUTUBE, token.clone(), &url_for("snippet,status,paidProductPlacementDetails"), &body, mime, Some(size), cancel, &mut progress) {
+            Ok(up) => up,
+            Err(_) => {
+                // Not accepted through the API here: upload without it and say so.
+                if let Some(o) = body.as_object_mut() {
+                    o.remove("paidProductPlacementDetails");
+                }
+                warnings.push("YouTube didn't take the paid-promotion setting through the API: tick \"Includes paid promotion\" in YouTube Studio → Details → Show more.".to_string());
+                Resumable::start(&account, SCOPE_YOUTUBE, token, &url_for("snippet,status"), &body, mime, Some(size), cancel, &mut progress)?
+            }
+        }
+    } else {
+        Resumable::start(&account, SCOPE_YOUTUBE, token, &url_for("snippet,status"), &body, mime, Some(size), cancel, &mut progress)?
+    };
     let mut f = std::fs::File::open(video)?;
     if let Err(e) = std::io::copy(&mut f, &mut up) {
         up.abort();
@@ -713,7 +769,6 @@ pub fn upload(video: &Path, details: &Details, cancel: &AtomicBool, report: &mut
         Err(e) => return Err(e),
     };
     let id = v["id"].as_str().ok_or_else(|| anyhow!("YouTube didn't return the video's id"))?.to_string();
-    let mut warnings = Vec::new();
     if let Some(thumb) = &details.thumbnail {
         report(0.98, "Setting the thumbnail…");
         if let Err(e) = set_thumbnail(&token, &id, thumb) {
@@ -795,6 +850,32 @@ mod tests {
         assert_eq!(t, vec!["lyrics", "Falling Deeper", "r&b"]);
         // 6 + (14 + 2 quotes) + 3 + 2 commas
         assert_eq!(tags_length(&t), 27);
+    }
+
+    #[test]
+    fn products_in_the_details() {
+        use crate::affiliate::{AffiliateSettings, Appearance, Product};
+        let mut p = Project::default();
+        let s = AffiliateSettings { amazon_tag: "aidanb-20".into(), ..Default::default() };
+        let mut d = ok_details();
+        d.description = "A love song.\n\n#AidanB".into();
+        assert!(product_problems(&d, &p, &s).is_empty(), "no products, nothing to check");
+        p.shop.products.push(Product { id: 50, name: "Coupes".into(), link: "https://www.amazon.com/dp/B000000002".into(), appearances: vec![Appearance::Span { start: 61.0, end: 65.0 }], paid: true, ..Default::default() });
+        assert_eq!(product_problems(&d, &p, &s).len(), 2, "disclosure and paid box");
+        assert_eq!(insert_products(&mut d, &p, &s), 0);
+        assert!(d.paid_promotion);
+        assert!(d.description.starts_with(crate::affiliate::AMAZON_DISCLOSURE));
+        let e = product_problems(&d, &p, &s);
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(e[0].contains("without your tracking ID"));
+        p.shop.products[0].link = "https://www.amazon.com/dp/B000000002?tag=aidanb-20".into();
+        insert_products(&mut d, &p, &s);
+        assert!(product_problems(&d, &p, &s).is_empty(), "{}", d.description);
+        assert_eq!(d.description.matches("Featured in this video").count(), 1);
+        assert!(d.description.contains("1:01 Coupes – https://www.amazon.com/dp/B000000002?tag=aidanb-20"));
+        assert_eq!(resource(&d).unwrap()["paidProductPlacementDetails"]["hasPaidProductPlacement"], true);
+        d.paid_promotion = false;
+        assert!(resource(&d).unwrap().get("paidProductPlacementDetails").is_none());
     }
 
     #[test]
@@ -913,5 +994,31 @@ CATEGORY: {}  SYNTHETIC: {}  THUMB: {:?}
 TAGS: {}
 --- DESCRIPTION ---
 {}", d.title, d.category, d.synthetic, d.thumbnail, d.tags, d.description);
+    }
+
+    /// REAL UPLOAD to the connected channel: `YT_VIDEO=<mp4> YT_DETAILS=<details.json>
+    /// [YT_HOLD_HOURS=24] cargo test --lib youtube_upload_live -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn youtube_upload_live() {
+        let video = std::env::var("YT_VIDEO").expect("YT_VIDEO");
+        let mut d: Details = serde_json::from_str(&std::fs::read_to_string(std::env::var("YT_DETAILS").expect("YT_DETAILS")).unwrap()).unwrap();
+        if d.visibility == Visibility::Scheduled && d.publish_at.is_empty() {
+            let hours: i64 = std::env::var("YT_HOLD_HOURS").ok().and_then(|h| h.parse().ok()).unwrap_or(24);
+            d.publish_at = localtime::LocalTime::from_unix(localtime::now_unix() + hours * 3600 + 120).to_input();
+        }
+        eprintln!("publish at: {}", d.publish_at);
+        let cancel = AtomicBool::new(false);
+        let mut last = -1;
+        let out = upload(Path::new(&video), &d, &cancel, &mut |p, s| {
+            let n = (p * 10.0) as i32;
+            if n != last {
+                last = n;
+                eprintln!("  {s}");
+            }
+        })
+        .unwrap()
+        .expect("not cancelled");
+        eprintln!("VIDEO ID: {}\nWATCH: {}\nSTUDIO: {}\nSTATUS: {}\nWARNINGS: {:?}", out.id, out.watch_url(), out.studio_url(), out.status, out.warnings);
     }
 }

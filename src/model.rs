@@ -1230,6 +1230,9 @@ pub struct Project {
     /// reshoot, lip-sync, HeyGen take or media replace, so it can be rolled back.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub versions: BTreeMap<Id, Vec<ClipVersion>>,
+    /// Affiliate products shown in the video, and the cards RustCut made for them.
+    #[serde(default, skip_serializing_if = "crate::affiliate::Shop::is_empty")]
+    pub shop: crate::affiliate::Shop,
 }
 
 /// A clip's footage at one point: the media and how it was trimmed and timed.
@@ -1334,6 +1337,7 @@ impl Default for Project {
             scene_todos: Vec::new(),
             takes: BTreeMap::new(),
             versions: BTreeMap::new(),
+            shop: Default::default(),
         }
     }
 }

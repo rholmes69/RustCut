@@ -1,6 +1,7 @@
 //! RustCut: a CapCut-style video editor. The library is shared by the desktop app
 //! (`rustcut`) and the MCP server (`rustcut-mcp`).
 
+pub mod affiliate;
 pub mod ai;
 pub mod app;
 pub mod brand_kit;
