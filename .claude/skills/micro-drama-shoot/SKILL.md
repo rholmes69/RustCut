@@ -41,6 +41,8 @@ cd "$(git rev-parse --show-toplevel)" && env -u OPENROUTER_API_KEY REF_DRY=1 REF
 ```
 It prints the tags, any warning (an image the prompt does not tag), and the estimate. Use `REF_ASPECT=16:9` for a horizontal series. The same call is available through the `reference_shot` tool with `dry_run: true` when the MCP server is connected and the project is open at the series' aspect (the tool takes its aspect from the open project).
 
+**480p test takes.** Add `REF_RES=480p` (or `resolution: "480p"` on `reference_shot`) to make a take at about 45% of the price: a 15 s Fast scene is about $1.61 instead of $3.63 (fal lists only the 720p price, so the 480p figure is an estimate; check the first real charge). Faces and mouths are smaller (480x854 for 9:16), so use it to test a prompt or a retake, then shoot the keeper at 720p. Both resolutions need a fresh quote and a yes.
+
 Show the user: the scene, the images, the estimate, the total spent so far, what would be left. Wait for a yes.
 
 ## 3. Shoot (paid)

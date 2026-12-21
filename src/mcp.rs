@@ -2694,10 +2694,10 @@ impl<W: Write> Server<W> {
         let prompt = opt_str(a, "prompt")?.ok_or_else(|| anyhow!("`prompt` is required"))?;
         let images: Vec<PathBuf> = a["images"].as_array().ok_or_else(|| anyhow!("`images` must be an array of image paths"))?.iter().filter_map(Value::as_str).map(PathBuf::from).collect();
         let seconds = a.get("seconds").and_then(Value::as_f64).unwrap_or(5.0).round() as u32;
-        let shot = RefShot::new(prompt, images, seconds, opt_str(a, "model")?.unwrap_or("fast"), self.project.aspect.short_label()).with_audio(opt_str(a, "audio")?.map(PathBuf::from));
+        let shot = RefShot::new(prompt, images, seconds, opt_str(a, "model")?.unwrap_or("fast"), self.project.aspect.short_label()).with_audio(opt_str(a, "audio")?.map(PathBuf::from)).with_resolution(opt_str(a, "resolution")?.unwrap_or(""));
         let (errors, warnings) = shot.check();
         let summary = json!({
-            "prompt": shot.prompt, "model": shot.model, "seconds": shot.seconds,
+            "prompt": shot.prompt, "model": shot.model, "seconds": shot.seconds, "resolution": shot.resolution,
             "estimated_usd": (shot.estimate() * 100.0).round() / 100.0,
             "tags": shot.images.iter().enumerate().map(|(i, p)| json!({ "tag": format!("@Image{}", i + 1), "path": p.display().to_string() })).collect::<Vec<_>>(),
             "audio": shot.audio.as_ref().map(|p| p.display().to_string()),
@@ -3757,12 +3757,13 @@ fn tool_definitions() -> Vec<Value> {
             "character_sheet": string("Optional character sheet image path for a consistent face"),
             "dry_run": boolean("Only plan: return segments, lyrics and estimated cost"),
         }), &["clip_id"], json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })),
-        tool("reference_shot", "Reference shot (Seedance 2.0, tagged images)", "Generates one new shot with Seedance 2.0 on fal.ai from a prompt that tags reference images as @Image1…@Image9 (character sheets, an animal, a location). @ImageN is the N-th path in `images`; loose tags like '@Image 3' are normalised. The video is added to the media library (not the timeline). Paid: ≈ $0.24/s (fast) or $0.30/s (best); use dry_run first to check tags and cost.", json!({
+        tool("reference_shot", "Reference shot (Seedance 2.0, tagged images)", "Generates one new shot with Seedance 2.0 on fal.ai from a prompt that tags reference images as @Image1…@Image9 (character sheets, an animal, a location). @ImageN is the N-th path in `images`; loose tags like '@Image 3' are normalised. The video is added to the media library (not the timeline). Paid: ≈ $0.24/s (fast) or $0.30/s (best) at 720p; resolution \"480p\" is about 45% of that (an estimate: fal lists only the 720p price) but gives smaller faces and mouths, so use it for test takes. Use dry_run first to check tags and cost.", json!({
             "prompt": string("The shot, tagging images as @Image1, @Image2, …"),
             "images": { "type": "array", "items": { "type": "string" }, "description": "Reference image paths in tag order (max 9)" },
             "seconds": num("Length, 4–15 s (default 5)"),
             "audio": string("Optional audio clip (≤ 15 s) the character performs/lip-syncs, tagged @Audio1 in the prompt"),
             "model": { "type": "string", "enum": ["fast", "best"] },
+            "resolution": { "type": "string", "enum": ["720p", "480p"], "description": "720p (default) or 480p, about 45% of the price" },
             "dry_run": boolean("Only check the tags and return the estimated cost"),
         }), &["prompt", "images"], json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })),
         tool("reshoot_clip", "Reshoot one clip (AI)", "Re-generates just one cut on the timeline from a prompt: draws a new still (keeping the storyboard's style and cast, and the current shot's look unless keep_look=false), animates it and swaps it in at the same place and length. Other cuts of the same storyboard shot are untouched. Description/motion default to the storyboard shot's. Use still_only=true first to review the still (≈ $0.07), then call again with still=<path> to animate (≈ $0.14+ depending on model).", json!({
