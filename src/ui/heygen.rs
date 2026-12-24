@@ -43,6 +43,9 @@ pub struct HeygenUi {
     medium: bool,
     /// "➕ From YouTube…" section.
     yt: YoutubeForm,
+    /// The shot's own scene + motion prompts (its reshoot's or storyboard shot's), which
+    /// the prompt starts from; empty when none were found.
+    shot_prompt: String,
 }
 
 /// Making a new style from a YouTube music video.
@@ -116,24 +119,35 @@ impl Default for HeygenUi {
             style: None,
             medium: false,
             yt: YoutubeForm::default(),
+            shot_prompt: String::new(),
         }
     }
 }
 
-/// Opens the window for `clip`, keeping the engine choices from last time.
+/// Opens the window for `clip`, keeping the engine choices from last time. The length
+/// starts at the clip's length, and the prompt at the scene and motion prompts the clip
+/// was made from (its reshoot's, else its storyboard shot's), ready to adjust.
 pub fn open(app: &mut EditorApp, ctx: &Context, clip: Id) {
     let Some(c) = app.project.clip(clip) else {
         return;
     };
-    let h = &mut app.heygen;
-    if h.job.is_some() {
+    if app.heygen.job.is_some() {
         return app.notify_error("A HeyGen render is still running");
     }
+    let src = crate::ai::reshoot::find_source(&app.project, clip);
+    let shot_prompt = heygen::prompt_from_shot(&src.description(), &src.motion());
+    let h = &mut app.heygen;
     h.frame_time = clip_export::frame_time(c, app.playhead);
+    h.min_seconds = c.duration;
     h.clip = Some(clip);
     h.image = None;
     h.armed = false;
     h.suggest_note = None;
+    if !shot_prompt.is_empty() {
+        h.opts.motion_prompt = shot_prompt.clone();
+        h.suggest_note = Some("Prompt filled in from this shot's scene and motion prompts: adjust it before generating.".into());
+    }
+    h.shot_prompt = shot_prompt;
     reload_styles(h);
     refresh_balance(app, ctx);
 }
@@ -586,7 +600,25 @@ pub fn window(ctx: &Context, app: &mut EditorApp) {
                 });
                 prompt_rows(ui, app, &c);
                 let h = &mut app.heygen;
-                ui.add(TextEdit::singleline(&mut h.opts.motion_prompt).desired_width(450.0).hint_text("Motion prompt (optional), e.g. sings with feeling, eyes closing on the long notes"));
+                egui::ScrollArea::vertical().max_height(110.0).id_salt("heygen-motion-prompt").auto_shrink([false, true]).show(ui, |ui| {
+                    ui.add(TextEdit::multiline(&mut h.opts.motion_prompt).desired_rows(3).desired_width(450.0).hint_text("Motion prompt (optional), e.g. sings with feeling, eyes closing on the long notes"));
+                });
+                ui.horizontal(|ui| {
+                    let n = h.opts.motion_prompt.trim().chars().count();
+                    let over = h.opts.engine.is_avatar6() && n > heygen::AVATAR6_PROMPT_CHARS;
+                    let count = format!("{n} characters");
+                    if over {
+                        ui.label(RichText::new(format!("{count}: Avatar 6 reads only the first {}", heygen::AVATAR6_PROMPT_CHARS)).small().color(egui::Color32::from_rgb(230, 170, 60)));
+                    } else {
+                        ui.label(widgets::dim(count).small());
+                    }
+                    if !h.shot_prompt.is_empty()
+                        && h.opts.motion_prompt != h.shot_prompt
+                        && ui.small_button("↺ Shot's prompts").on_hover_text("Put back this shot's scene and motion prompts (from its reshoot or storyboard shot)").clicked()
+                    {
+                        h.opts.motion_prompt = h.shot_prompt.clone();
+                    }
+                });
 
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {

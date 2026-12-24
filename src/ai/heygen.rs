@@ -246,6 +246,20 @@ impl Options {
     }
 }
 
+/// Avatar 6 reads at most this many characters of the motion prompt.
+pub const AVATAR6_PROMPT_CHARS: usize = 1200;
+
+/// The starting motion prompt for a shot: its scene prompt, then its motion prompt (the
+/// ones its reshoot or storyboard shot was made from), so a lip-sync begins from what the
+/// shot already shows and the user adjusts it from there. Empty when the shot has neither.
+pub fn prompt_from_shot(scene: &str, motion: &str) -> String {
+    match (scene.trim(), motion.trim()) {
+        ("", m) => m.to_string(),
+        (s, "") => s.to_string(),
+        (s, m) => format!("{s}\n\n{m}"),
+    }
+}
+
 /// The create request: (path, body).
 pub fn create_request(
     opts: &Options,
@@ -264,7 +278,7 @@ pub fn create_request(
             "motion_expressiveness": opts.expressiveness,
         });
         if !prompt.is_empty() {
-            body["motion_prompt"] = json!(prompt.chars().take(1200).collect::<String>());
+            body["motion_prompt"] = json!(prompt.chars().take(AVATAR6_PROMPT_CHARS).collect::<String>());
         }
         ("/v3/models/avatars", body)
     } else {
@@ -707,6 +721,15 @@ pub fn apply(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn prompt_from_shot_joins_scene_then_motion() {
+        use super::prompt_from_shot as p;
+        assert_eq!(p("  Close-up of Aishyla in the car. ", " Slow push-in. "), "Close-up of Aishyla in the car.\n\nSlow push-in.");
+        assert_eq!(p("Close-up of Aishyla.", "  "), "Close-up of Aishyla.");
+        assert_eq!(p("", "Slow push-in."), "Slow push-in.");
+        assert_eq!(p(" ", ""), "");
+    }
+
     #[test]
     fn motion_prompts_five_genres_of_five() {
         assert_eq!(super::MOTION_PROMPTS.len(), 5);
