@@ -113,7 +113,8 @@ impl Storyboard {
         self.cast
             .iter()
             .filter(|c| {
-                let first = c.name.split_whitespace().next().unwrap_or(&c.name).to_lowercase();
+                // Compare like the description's words: "Mr. H" → "mr", not "mr.".
+                let first: String = c.name.split_whitespace().next().unwrap_or(&c.name).chars().filter(|ch| ch.is_alphanumeric()).collect::<String>().to_lowercase();
                 !first.is_empty() && words.contains(&first)
             })
             .take(3)
@@ -855,6 +856,10 @@ mod tests {
         assert!(p.contains("Reference image 1 shows Aidan B.") && p.contains("Reference image 2 shows Aishyla") && p.contains("last reference image"));
         sb.shots[0].no_lead = true;
         assert!(sb.cast_in(0).is_empty());
+        // A name whose first word ends in punctuation ("Mr. H") still matches.
+        sb.cast.push(CastMember { name: "Mr. H".into(), photo: "c.png".into() });
+        sb.shots[1].description = "Mr. H plays a tenor saxophone".into();
+        assert_eq!(sb.cast_in(1).iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["Mr. H"]);
     }
 
     #[test]

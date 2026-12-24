@@ -246,6 +246,70 @@ impl Options {
     }
 }
 
+/// Avatar 6 reads at most this many characters of the motion prompt.
+pub const AVATAR6_PROMPT_CHARS: usize = 1200;
+
+/// The starting motion prompt for a shot: its scene prompt, then its motion prompt (the
+/// ones its reshoot or storyboard shot was made from), so a lip-sync begins from what the
+/// shot already shows and the user adjusts it from there. Empty when the shot has neither.
+///
+/// HeyGen only sees the face image, so a cast name means nothing to it: each `cast` name
+/// becomes "the person", and the storyboard's own tags ("Present timeline.", "Lip sync.")
+/// are dropped, leaving a prompt about the action alone.
+pub fn prompt_from_shot(scene: &str, motion: &str, cast: &[&str]) -> String {
+    let clean = |t: &str| clean_shot_text(t, cast);
+    match (clean(scene).as_str(), clean(motion).as_str()) {
+        ("", m) => m.to_string(),
+        (s, "") => s.to_string(),
+        (s, m) => format!("{s}\n\n{m}"),
+    }
+}
+
+fn clean_shot_text(text: &str, cast: &[&str]) -> String {
+    let mut names: Vec<&str> = cast.iter().map(|n| n.trim()).filter(|n| !n.is_empty()).collect();
+    names.sort_by_key(|n| std::cmp::Reverse(n.len()));
+    let mut t = text.trim().to_string();
+    for name in names {
+        let mut out = String::with_capacity(t.len());
+        let mut rest = t.as_str();
+        while let Some(i) = rest.find(name) {
+            out.push_str(&rest[..i]);
+            rest = &rest[i + name.len()..];
+            out.push_str("the person");
+            // "…singing to Aidan B. The kitchen…": the name's full stop also ended the sentence.
+            let next = rest.trim_start_matches(' ').chars().next();
+            if name.ends_with('.') && !next.is_some_and(|c| c.is_lowercase() || c == ',') {
+                out.push('.');
+            }
+        }
+        out.push_str(rest);
+        t = out;
+    }
+    // Capitalise it where it starts a sentence.
+    if let Some(rest) = t.strip_prefix("the person") {
+        t = format!("The person{rest}");
+    }
+    t = t.replace(". the person", ". The person").replace("\nthe person", "\nThe person");
+    // Drop the storyboard's tags: "Present timeline." / "Flashback timeline." / "Lip sync."
+    let tag = |s: &str| {
+        let l = s.trim().trim_end_matches('.').to_ascii_lowercase();
+        l == "lip sync" || l == "lip-sync" || (l.ends_with(" timeline") && l.split_whitespace().count() <= 3)
+    };
+    let mut kept = Vec::new();
+    for sentence in t.split_inclusive(". ") {
+        if !tag(sentence) {
+            kept.push(sentence);
+        }
+    }
+    let t = kept.concat();
+    let t = t.trim();
+    match t.rsplit_once(". ") {
+        Some((head, last)) if tag(last) => format!("{head}."),
+        _ if tag(t) => String::new(),
+        _ => t.to_string(),
+    }
+}
+
 /// The create request: (path, body).
 pub fn create_request(
     opts: &Options,
@@ -264,7 +328,7 @@ pub fn create_request(
             "motion_expressiveness": opts.expressiveness,
         });
         if !prompt.is_empty() {
-            body["motion_prompt"] = json!(prompt.chars().take(1200).collect::<String>());
+            body["motion_prompt"] = json!(prompt.chars().take(AVATAR6_PROMPT_CHARS).collect::<String>());
         }
         ("/v3/models/avatars", body)
     } else {
@@ -316,9 +380,9 @@ pub fn parse_status(v: &Value) -> Status {
             let msg = d["failure_message"].as_str().unwrap_or("");
             let hint = match code {
                 "moderation_rejected" | "content_policy_violation" => {
-                    " — HeyGen's moderation turned the still or audio down"
+                    format!(" — {}", moderation_hint(msg))
                 }
-                _ => "",
+                _ => String::new(),
             };
             Status::Failed(format!(
                 "{code}{}{msg}{hint}",
@@ -330,6 +394,18 @@ pub fn parse_status(v: &Value) -> Status {
         } else {
             other.to_string()
         }),
+    }
+}
+
+/// What to do about a moderation rejection. HeyGen's most common reason for an AI-drawn
+/// singer is a face that looks like a celebrity or public figure; Avatar IV names the reason
+/// when the face is sent, Avatar 6 often only says the input was rejected.
+pub fn moderation_hint(msg: &str) -> &'static str {
+    let m = msg.to_ascii_lowercase();
+    if m.contains("celebrity") || m.contains("public figure") {
+        "HeyGen thinks this face looks like a celebrity or public figure. Redraw the still from the character's face sheet so it matches them closely, or use another lip-sync method for this shot."
+    } else {
+        "HeyGen's moderation turned the input down. The usual cause is a face it thinks looks like a celebrity or public figure (Avatar IV names the reason when it is), otherwise the audio or the prompt."
     }
 }
 
@@ -348,7 +424,7 @@ pub fn error_message(status: u16, body: &str) -> String {
             "Your HeyGen API wallet is empty or at its limit: top it up at app.heygen.com (API)."
         }
         "rate_limit_exceeded" => "Too many requests: wait a minute and try again.",
-        "content_policy_violation" => "HeyGen's moderation turned this file down.",
+        "content_policy_violation" => moderation_hint(&msg),
         "invalid_parameter" if msg.to_ascii_lowercase().contains("face") => {
             "HeyGen needs a clearly visible face: use a closer frame."
         }
@@ -707,6 +783,44 @@ pub fn apply(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn prompt_from_shot_joins_scene_then_motion() {
+        let p = |a, b| super::prompt_from_shot(a, b, &[]);
+        assert_eq!(p("  Close-up of her in the car. ", " Slow push-in. "), "Close-up of her in the car.\n\nSlow push-in.");
+        assert_eq!(p("Close-up of her.", "  "), "Close-up of her.");
+        assert_eq!(p("", "Slow push-in."), "Slow push-in.");
+        assert_eq!(p(" ", ""), "");
+    }
+
+    #[test]
+    fn moderation_hints() {
+        use super::{error_message, moderation_hint, parse_status, Status};
+        assert!(moderation_hint("Celebrity or public figure face detected").contains("celebrity or public figure. Redraw"));
+        assert!(moderation_hint("The input was rejected").contains("usual cause is a face"));
+        let e = error_message(400, r#"{"error":{"code":"content_policy_violation","message":"Celebrity or public figure face detected"}}"#);
+        assert!(e.contains("Celebrity or public figure face detected") && e.contains("Redraw the still"), "{e}");
+        let v = serde_json::json!({"data":{"status":"failed","failure_code":"moderation_rejected","failure_message":"The input was rejected by content moderation."}});
+        match parse_status(&v) {
+            Status::Failed(m) => assert!(m.contains("celebrity or public figure") && !m.contains("name in the prompt"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn prompt_from_shot_drops_names_and_tags() {
+        let cast = ["Aidan B.", "Aishyla", "Mr. H"];
+        let got = super::prompt_from_shot(
+            "Present timeline. The warm kitchen. Aidan B. in his silk shirt leans on the island, singing to Aishyla. Lip sync.",
+            "A steady push-in toward Aidan B. as he sings. Mr. H plays sax behind, then smiles at Aidan B.",
+            &cast,
+        );
+        assert_eq!(
+            got,
+            "The warm kitchen. The person in his silk shirt leans on the island, singing to the person.\n\nA steady push-in toward the person as he sings. The person plays sax behind, then smiles at the person."
+        );
+        assert!(!got.contains("Aidan") && !got.contains("timeline") && !got.contains("Lip sync"));
+    }
+
     #[test]
     fn motion_prompts_five_genres_of_five() {
         assert_eq!(super::MOTION_PROMPTS.len(), 5);
