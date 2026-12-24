@@ -135,7 +135,9 @@ pub fn open(app: &mut EditorApp, ctx: &Context, clip: Id) {
         return app.notify_error("A HeyGen render is still running");
     }
     let src = crate::ai::reshoot::find_source(&app.project, clip);
-    let shot_prompt = heygen::prompt_from_shot(&src.description(), &src.motion());
+    let cast: Vec<String> = src.storyboard.as_ref().map(|sb| sb.cast.iter().map(|c| c.name.clone()).collect()).unwrap_or_default();
+    let cast: Vec<&str> = cast.iter().map(String::as_str).collect();
+    let shot_prompt = heygen::prompt_from_shot(&src.description(), &src.motion(), &cast);
     let h = &mut app.heygen;
     h.frame_time = clip_export::frame_time(c, app.playhead);
     h.min_seconds = c.duration;
