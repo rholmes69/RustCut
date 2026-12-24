@@ -253,9 +253,9 @@ pub const AVATAR6_PROMPT_CHARS: usize = 1200;
 /// ones its reshoot or storyboard shot was made from), so a lip-sync begins from what the
 /// shot already shows and the user adjusts it from there. Empty when the shot has neither.
 ///
-/// HeyGen's moderation rejects prompts that name a person (it reads a name as a request
-/// for a real person's likeness), so each `cast` name becomes "the person". The
-/// storyboard's own tags ("Present timeline.", "Lip sync.") are dropped too.
+/// HeyGen only sees the face image, so a cast name means nothing to it: each `cast` name
+/// becomes "the person", and the storyboard's own tags ("Present timeline.", "Lip sync.")
+/// are dropped, leaving a prompt about the action alone.
 pub fn prompt_from_shot(scene: &str, motion: &str, cast: &[&str]) -> String {
     let clean = |t: &str| clean_shot_text(t, cast);
     match (clean(scene).as_str(), clean(motion).as_str()) {
@@ -380,9 +380,9 @@ pub fn parse_status(v: &Value) -> Status {
             let msg = d["failure_message"].as_str().unwrap_or("");
             let hint = match code {
                 "moderation_rejected" | "content_policy_violation" => {
-                    " — HeyGen's moderation turned the input down: a person's name in the prompt is the usual cause (use he/she or \"the person\"), else the still or the audio"
+                    format!(" — {}", moderation_hint(msg))
                 }
-                _ => "",
+                _ => String::new(),
             };
             Status::Failed(format!(
                 "{code}{}{msg}{hint}",
@@ -394,6 +394,18 @@ pub fn parse_status(v: &Value) -> Status {
         } else {
             other.to_string()
         }),
+    }
+}
+
+/// What to do about a moderation rejection. HeyGen's most common reason for an AI-drawn
+/// singer is a face that looks like a celebrity or public figure; Avatar IV names the reason
+/// when the face is sent, Avatar 6 often only says the input was rejected.
+pub fn moderation_hint(msg: &str) -> &'static str {
+    let m = msg.to_ascii_lowercase();
+    if m.contains("celebrity") || m.contains("public figure") {
+        "HeyGen thinks this face looks like a celebrity or public figure. Redraw the still from the character's face sheet so it matches them closely, or use another lip-sync method for this shot."
+    } else {
+        "HeyGen's moderation turned the input down. The usual cause is a face it thinks looks like a celebrity or public figure (Avatar IV names the reason when it is), otherwise the audio or the prompt."
     }
 }
 
@@ -412,7 +424,7 @@ pub fn error_message(status: u16, body: &str) -> String {
             "Your HeyGen API wallet is empty or at its limit: top it up at app.heygen.com (API)."
         }
         "rate_limit_exceeded" => "Too many requests: wait a minute and try again.",
-        "content_policy_violation" => "HeyGen's moderation turned this file down.",
+        "content_policy_violation" => moderation_hint(&msg),
         "invalid_parameter" if msg.to_ascii_lowercase().contains("face") => {
             "HeyGen needs a clearly visible face: use a closer frame."
         }
@@ -778,6 +790,20 @@ mod tests {
         assert_eq!(p("Close-up of her.", "  "), "Close-up of her.");
         assert_eq!(p("", "Slow push-in."), "Slow push-in.");
         assert_eq!(p(" ", ""), "");
+    }
+
+    #[test]
+    fn moderation_hints() {
+        use super::{error_message, moderation_hint, parse_status, Status};
+        assert!(moderation_hint("Celebrity or public figure face detected").contains("celebrity or public figure. Redraw"));
+        assert!(moderation_hint("The input was rejected").contains("usual cause is a face"));
+        let e = error_message(400, r#"{"error":{"code":"content_policy_violation","message":"Celebrity or public figure face detected"}}"#);
+        assert!(e.contains("Celebrity or public figure face detected") && e.contains("Redraw the still"), "{e}");
+        let v = serde_json::json!({"data":{"status":"failed","failure_code":"moderation_rejected","failure_message":"The input was rejected by content moderation."}});
+        match parse_status(&v) {
+            Status::Failed(m) => assert!(m.contains("celebrity or public figure") && !m.contains("name in the prompt"), "{m}"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
