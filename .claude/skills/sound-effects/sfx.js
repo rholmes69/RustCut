@@ -8,7 +8,9 @@
 // ai.json defaults to %APPDATA%/RustCut/ai.json. The key is read from it and never printed;
 // error text is scrubbed of anything that looks like a key.
 // After each file it prints a peak-level timeline (dB every 50 ms) so you can see where
-// the hit is, and at the end the ElevenLabs credits the run used.
+// the hit is, and any cost header ElevenLabs sends. At the end it prints the account's
+// credit counter. That counter updates late (often minutes), so "moved 0" doesn't mean the
+// sounds were free: every generation is paid from the plan's credits.
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
@@ -26,11 +28,15 @@ const scrub = (t) => String(t).replace(/sk_[A-Za-z0-9]+/g, "[key]");
 
 const sounds = JSON.parse(fs.readFileSync(soundsFile, "utf8"));
 
-async function used() {
+async function counter() {
   const r = await fetch("https://api.elevenlabs.io/v1/user/subscription", { headers: H });
   if (!r.ok) return null;
-  return (await r.json()).character_count;
+  const j = await r.json();
+  return { used: j.character_count, limit: j.character_limit };
 }
+
+// Any response header that reports what the request cost (names vary by endpoint).
+const costHeaders = (r) => [...r.headers].filter(([k]) => /cost|credit|character/i.test(k)).map(([k, v]) => `${k}: ${v}`);
 
 function peaks(file) {
   // Peak level per 50 ms (2205 samples at 44.1 kHz). Needs ffmpeg on PATH.
@@ -55,7 +61,7 @@ function summarise(log) {
 
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
-  const before = await used();
+  const before = await counter();
   for (const s of sounds) {
     const dest = path.join(outDir, s.file);
     if (fs.existsSync(dest)) { console.log("exists, skipped:", s.file); continue; }
@@ -69,9 +75,13 @@ function summarise(log) {
       process.exit(1);
     }
     fs.writeFileSync(dest, Buffer.from(await r.arrayBuffer()));
-    console.log("saved", s.file);
+    const hdr = costHeaders(r);
+    console.log("saved", s.file + (hdr.length ? "  (" + hdr.join(", ") + ")" : ""));
     console.log(summarise(peaks(dest)));
   }
-  const after = await used();
-  console.log("credits used:", before != null && after != null ? after - before : "unknown");
+  const after = await counter();
+  if (after == null) { console.log("credit counter: unavailable"); return; }
+  const moved = before == null ? "?" : after.used - before.used;
+  console.log(`credit counter: ${after.used} of ${after.limit} used (moved ${moved} during this run).`);
+  console.log("Note: ElevenLabs updates this counter late, so it can read 0 even though the sounds used plan credits.");
 })();
