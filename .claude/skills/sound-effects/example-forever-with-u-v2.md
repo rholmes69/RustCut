@@ -1,6 +1,6 @@
 # Worked example: Forever With U v2 (Aidan B. feat. Aishyla)
 
-Gothic R&B thriller, 5:05.5 with a 52.4 s cold open (timeline = song time + 52.4). Sound tracks: Audio 2, Audio 3, and Audio 4 (created by RustCut when the others were busy). The song is on Audio 1 and was never touched. ElevenLabs reported 0 credits for every sound except the female growl (45).
+Gothic R&B thriller, 5:05.5 with a 52.4 s cold open (timeline = song time + 52.4). Sound tracks: Audio 2, Audio 3, and Audio 4 (created by RustCut when the others were busy). The song is on Audio 1 and was never touched. The credit counter showed "moved 0" for every run except the female growl (45), but that was its lag: over the session it climbed from 1,736 to 2,028 of 363,000 as it caught up.
 
 | Moment (timeline) | File | Hit in file | Placed | Volume / fades | Notes |
 |---|---|---|---|---|---|

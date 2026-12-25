@@ -15,7 +15,7 @@ SFX="$D/RustCut AI/sfx"
 ```
 
 ## Rules (always)
-- **Cost:** ElevenLabs sound generation uses the user's ElevenLabs plan credits, usually reported as 0 but sometimes more (a 2.5 s voice-like growl used 45). No OpenRouter money. Report the credits the script prints. Ask first only if the user hasn't asked for the sound, or for a batch of more than about five.
+- **Cost:** ElevenLabs sound generation is paid from the user's ElevenLabs plan credits; no OpenRouter money. **It is never free**, even when the script's credit counter shows "moved 0": ElevenLabs updates that counter late (often minutes after the run). Report it as plan credits, quote the counter ("2,028 of 363,000 used"), and don't call the sounds free. Ask first only if the user hasn't asked for the sound, or for a batch of more than about five.
 - **Never print the key.** `sfx.js` reads `elevenlabs_key` from `%APPDATA%/RustCut/ai.json` and scrubs errors. Don't `cat` the file.
 - **RustCut must be closed** before editing the project (`tasklist | grep -i rustcut.exe`; `rustcut-mcp.exe` is fine). Never kill it; ask the user to save and close it, and re-check right before each edit (they reopen it between turns). If it's open mid-task, stop before `save_project`; nothing in memory has touched the file.
 - **Back up before each edit:** `cp "$P" "$D/<Title>.before-<what>-sfx.rcproj"`.
@@ -63,7 +63,7 @@ cat > "<scratch>/sounds.json" <<'EOF'
 EOF
 node $K/sfx.js "<scratch>/sounds.json" "$SFX"
 ```
-It prints each file's **hit** (the first moment within 1 dB of its peak) and a 50 ms peak timeline, and the credits used.
+It prints each file's **hit** (the first moment within 1 dB of its peak) and a 50 ms peak timeline, plus any cost header ElevenLabs returns, and at the end the account's credit counter (used of limit, and how much it moved; it lags, so "moved 0" is normal).
 
 ## 4. Place it (MCP, RustCut closed)
 1. **Line the hit up with the frame:** `start = moment − hit_offset`, where `hit_offset` is the hit time from step 3. Many generated sounds hit at 0–0.3 s; whooshes and swells peak later (0.5–1.3 s).
@@ -86,4 +86,4 @@ cd "$D" && node -e 'const fs=require("fs");const b=JSON.parse(fs.readFileSync(pr
 You can't hear the mix. For a sync-critical sound, offer a short preview: cut the shot's video and mux the song plus the effect over it with ffmpeg (song time = timeline − the song clip's start + its `source_in`).
 
 ## 6. Report
-For each sound: what it is, the timeline time and track, how it lines up with the picture (the frame it hits), volume and fades, and what it plays with (sounds already there). Then the credits used, the file name in `RustCut AI/sfx`, the backup, and anything to check by ear (a hit 0.15 s from another, a quiet tail, a voice that should read as female). Offer a free fix for each (move it, a new take, delete the old layer). Don't re-export unless asked; the user checks in RustCut.
+For each sound: what it is, the timeline time and track, how it lines up with the picture (the frame it hits), volume and fades, and what it plays with (sounds already there). Then the cost (plan credits, with the counter reading), the file name in `RustCut AI/sfx`, the backup, and anything to check by ear (a hit 0.15 s from another, a quiet tail, a voice that should read as female). Offer a free fix for each (move it, a new take, delete the old layer). Don't re-export unless asked; the user checks in RustCut.
