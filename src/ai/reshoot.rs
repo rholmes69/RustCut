@@ -46,30 +46,53 @@ pub fn shot_number(name: &str) -> Option<usize> {
     digits.parse().ok().filter(|&n| n >= 1)
 }
 
+/// The clip's media first, then the media it replaced (lip-sync takes, reshoots,
+/// rollbacks), oldest first — a lip-sync take's prompts are its original shot's.
+fn media_history(project: &Project, clip: Id, current: Id) -> Vec<Id> {
+    let mut ids = vec![current];
+    let older = project.takes.get(&clip).into_iter().flatten().copied().chain(project.versions.get(&clip).into_iter().flatten().map(|v| v.media));
+    for m in older {
+        if !ids.contains(&m) && project.media(m).is_some() {
+            ids.push(m);
+        }
+    }
+    ids
+}
+
 pub fn find_source(project: &Project, clip: Id) -> Source {
     let Some(media) = project.clip(clip).and_then(|c| c.media_id()).and_then(|m| project.media(m)) else { return Source::default() };
     let name = media.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let performance = name.starts_with("performance-") || media.path.components().any(|c| c.as_os_str() == "lipsync");
-    // Storyboard folders: this media's own, then any other media's in the project.
+    let load = |d: &Path| d.join("storyboard.json").is_file().then(|| Storyboard::load(&d.join("storyboard.json")).ok()).flatten();
+    // Every storyboard folder in the project (for exact video matches and the style fallback).
     let mut dirs: Vec<PathBuf> = Vec::new();
-    for p in std::iter::once(&media.path).chain(project.media.iter().map(|m| &m.path)) {
+    for p in project.media.iter().map(|m| &m.path) {
         if let Some(d) = p.parent() {
             if d.join("storyboard.json").is_file() && !dirs.iter().any(|x| x == d) {
                 dirs.push(d.to_path_buf());
             }
         }
     }
-    let mut fallback = None;
-    for d in dirs {
-        let Ok(sb) = Storyboard::load(&d.join("storyboard.json")) else { continue };
-        if let Some(i) = sb.shots.iter().position(|s| s.video.as_deref() == Some(media.path.as_path())) {
-            return Source { storyboard: Some(sb), shot: Some(i), performance };
+    for id in media_history(project, clip, media.id) {
+        let Some(path) = project.media(id).map(|m| m.path.clone()) else { continue };
+        // Its own folder: a planned storyboard, or a new shot's one-shot storyboard.
+        // The number in the file name only counts here — every new shot is `shot-01-video.mp4`,
+        // so in another folder's storyboard it would point at the wrong shot.
+        if let Some(sb) = path.parent().and_then(load) {
+            let own = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if let Some(i) = sb.shots.iter().position(|s| s.video.as_deref() == Some(path.as_path())).or_else(|| shot_number(&own).filter(|&n| n <= sb.shots.len()).map(|n| n - 1)) {
+                return Source { storyboard: Some(sb), shot: Some(i), performance };
+            }
         }
-        if let Some(n) = shot_number(&name).filter(|&n| n <= sb.shots.len()) {
-            return Source { storyboard: Some(sb), shot: Some(n - 1), performance };
+        for d in &dirs {
+            let Some(sb) = load(d) else { continue };
+            if let Some(i) = sb.shots.iter().position(|s| s.video.as_deref() == Some(path.as_path())) {
+                return Source { storyboard: Some(sb), shot: Some(i), performance };
+            }
         }
-        fallback.get_or_insert(sb);
     }
+    // Unknown shot: keep a storyboard for the style and cast, but don't guess the prompts.
+    let fallback = media.path.parent().and_then(load).or_else(|| dirs.iter().filter_map(|d| load(d)).max_by_key(|sb| sb.shots.len()));
     Source { storyboard: fallback, shot: None, performance }
 }
 
@@ -457,6 +480,47 @@ mod tests {
     }
 
     #[test]
+    fn new_shots_and_their_lipsync_takes_get_their_own_prompts() {
+        let root = std::env::temp_dir().join(format!("rc-reshoot-new-{}", std::process::id()));
+        let (main_dir, new_dir, bare_dir, lips_dir) = (root.join("music-video-x"), root.join("new shots").join("steel-door"), root.join("new shots").join("no-board"), root.join("lipsync"));
+        for d in [&main_dir, &new_dir, &bare_dir, &lips_dir] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let shot = |d: &str, v: Option<PathBuf>| Shot { description: d.into(), motion: "m".into(), caption: String::new(), seconds: 4.0, frame: None, approved: true, video: v, no_lead: false };
+        let mut p = Project::default();
+        let mut main = one_shot(&p, &Source::default(), "x", "y", 4.0, false, &main_dir);
+        main.shots = vec![shot("Glass tower at midnight", Some(main_dir.join("shot-01-video.mp4"))), shot("Lobby", Some(main_dir.join("shot-02-video.mp4")))];
+        main.save().unwrap();
+        let mut one = one_shot(&p, &Source::default(), "x", "y", 4.0, false, &new_dir);
+        one.shots = vec![shot("Open steel door of the interrogation room", None)];
+        one.save().unwrap();
+        let mut add = |path: PathBuf| p.add_media(MediaItem { id: 0, name: path.file_name().unwrap().to_string_lossy().into(), path, kind: MediaKind::Video, duration: 4.0, width: 1280, height: 720, fps: 24.0, has_audio: false });
+        let tower = add(main_dir.join("shot-01-video.mp4"));
+        let door = add(new_dir.join("shot-01-video.mp4"));
+        let bare = add(bare_dir.join("shot-01-video.mp4"));
+        let take = add(lips_dir.join("lipsync-shot-01-video-mp4-9.mp4"));
+        let mut clip = |m: Id| {
+            let c = p.new_media_clip(m, 0.0).unwrap();
+            let id = c.id;
+            p.append_to_main(c);
+            id
+        };
+        let (c_tower, c_door, c_bare, c_take, c_loose) = (clip(tower), clip(door), clip(bare), clip(take), clip(take));
+        p.record_take(c_take, c_take, Some(door), take);
+
+        assert_eq!(find_source(&p, c_tower).description(), "Glass tower at midnight");
+        assert_eq!(find_source(&p, c_door).description(), "Open steel door of the interrogation room", "a new shot's own storyboard");
+        let src = find_source(&p, c_take);
+        assert_eq!(src.description(), "Open steel door of the interrogation room", "a lip-sync take follows its original");
+        assert!(src.performance);
+        let bare_src = find_source(&p, c_bare);
+        assert_eq!((bare_src.shot, bare_src.description()), (None, String::new()), "no guess from another folder's shot 1");
+        assert_eq!(bare_src.storyboard.map(|s| s.shots.len()), Some(2), "keeps the main storyboard for style and cast");
+        assert_eq!(find_source(&p, c_loose).description(), "", "a take with no history isn't guessed either");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn retries_with_another_vendor_first() {
         let models = video_gen::parse_models(&serde_json::json!({ "data": [
             { "id": "google/veo-3.1-lite", "supported_durations": [4, 6, 8], "supported_resolutions": ["720p"],
@@ -535,3 +599,4 @@ mod tests {
         println!("model {} · still {} · cost ${cost:.4}", settings.image_model, path.display());
     }
 }
+
