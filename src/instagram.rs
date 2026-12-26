@@ -29,7 +29,8 @@ const RUPLOAD: &str = "https://rupload.facebook.com/ig-api-upload";
 /// The sign-in comes back here; add it to the Meta app's "Valid OAuth Redirect URIs".
 pub const REDIRECT_PORT: u16 = 47615;
 pub const REDIRECT_URI: &str = "http://localhost:47615/instagram/";
-pub const SCOPES: &[&str] = &["instagram_basic", "instagram_content_publish", "pages_show_list", "pages_read_engagement", "business_management"];
+/// `ads_read` is needed when the Page is in a business portfolio (Meta Business Suite).
+pub const SCOPES: &[&str] = &["instagram_basic", "instagram_content_publish", "pages_show_list", "pages_read_engagement", "business_management", "ads_read"];
 
 pub const CAPTION_MAX: usize = 2200;
 pub const HASHTAGS_MAX: usize = 30;

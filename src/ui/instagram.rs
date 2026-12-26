@@ -183,7 +183,7 @@ fn connect_ui(ui: &mut egui::Ui, ctx: &Context, i: &mut InstagramUi) {
         }));
     }
     ui.collapsing("Or paste an access token (Graph API Explorer)", |ui| {
-        ui.label(widgets::dim("A user token with instagram_basic, instagram_content_publish, pages_show_list, pages_read_engagement and business_management. With the App ID and secret above it is swapped for a long-lived one."));
+        ui.label(widgets::dim("A user token with instagram_basic, instagram_content_publish, pages_show_list, pages_read_engagement, business_management and ads_read. With the App ID and secret above it is swapped for a long-lived one."));
         ui.add(TextEdit::singleline(&mut i.pasted_token).password(true).desired_width(f32::INFINITY));
         if ui.add_enabled(!i.pasted_token.trim().is_empty(), egui::Button::new("Connect with this token")).clicked() {
             let (id, secret, token) = (i.app_id.clone(), i.app_secret.clone(), std::mem::take(&mut i.pasted_token));
