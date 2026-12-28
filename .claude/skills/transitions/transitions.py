@@ -24,12 +24,26 @@ def load(path):
 
 
 def beat_grid(p):
+    """(bpm, beats on the TIMELINE). The saved analysis is in source seconds, so each beat is moved
+    by the song clip's start minus its source_in (a song placed at 0:00 with source_in 0, as in a
+    music video, is unchanged; a short-form cut with a late or trimmed music bed is now right)."""
     music = p.get("music") or {}
     if not music:
         sys.exit("No beat analysis in this project. Run detect_beats (MCP) on the song clip first.")
     key = next(iter(music))
     m = music[key]
-    return m.get("bpm", 0.0), m.get("beats", [])
+    beats = m.get("beats", [])
+    clip = None
+    for t in p["tracks"]:
+        for c in t["clips"]:
+            if str(c["id"]) == str(key) or str((c.get("source") or {}).get("Media")) == str(key):
+                if clip is None or t.get("kind") == "Audio":
+                    clip = c
+    if clip:
+        off = clip["start"] - (clip.get("source_in") or 0.0)
+        end = clip["start"] + clip["duration"]
+        beats = [b + off for b in beats if clip["start"] - 1e-6 <= b + off <= end + 1e-6]
+    return m.get("bpm", 0.0), beats
 
 
 def nearest(beats, t):

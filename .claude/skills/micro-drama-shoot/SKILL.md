@@ -21,6 +21,7 @@ epNN\prompts\sN.txt        the final prompt (with the storyboard stills added)
 epNN\audio\sN-dialogue.mp3 the scene's dialogue on one track
 epNN\audio\lines\          each spoken line, cached
 epNN\clips\sN-takeK.mp4    generated scenes
+epNN\clips\storyboard.json  the prompts, for the Reshoot dialog (shoot_tools.py storyboard)
 epNN\epNN.mp4              the finished episode
 state.json                 { "budget_usd": 25, "spent_usd": ..., "log": [{ "step", "usd" }] }
 ```
@@ -81,6 +82,10 @@ Through the MCP server (or the app by hand), in a project at the series' aspect:
 6. Watch it through once. Fix a hard cut or a loud join with `set_transition`; micro-dramas use straight cuts, so keep it plain.
 7. `export_video` to `epNN\epNN.mp4`. Check it plays at the right shape and the length.
 
+**One command instead of steps 1 to 5 (short hooks and vlogs, proven on Aishyla's ep4 hook):** write a `spec.json` and run `python -I build_project.py spec.json` (add `--plan` to only print the timeline). It builds the project through the MCP server: the takes on the main track, each spoken line at scene start + its `at` second with a caption, intro and outro cards fitted to the frame over a blurred copy of themselves, a music bed placed so its first drop lands on a scene start, scenes trimmed to whole beats, beat-matched transitions (dip to black into scene 1 and the outro, dip to white on the drop, dissolve between), then `transitions.py check`. See the spec format at the top of the script. It cannot replace listening to it: check that the music has no vocals under the voice lines.
+
+**Reshoot prompts:** run `python -I shoot_tools.py storyboard <epNN folder>` so RustCut's right-click Reshoot shows each scene's prompts. The dialog looks for `storyboard.json` beside the clip, and without it the prompt box is empty. (Reshoot redraws one still and uses an image-to-video model: it will not redo the voice or the reference-to-video look. Re-shoot a scene with this skill; use Reshoot only to read or adapt the prompts.)
+
 **If the MCP server is not connected**, assemble with ffmpeg in one filter_complex instead (it worked for ep01 of The Quiet Exit): `concat` the takes, `adelay` each dialogue track by its measured lag and `apad` it to the scene length, `concat` the audio, mix in a quiet low-passed brown-noise room tone (`anoisesrc`, amplitude 0.02), `drawbox` black from the cut frame, and `drawtext` (Arial Bold 54, white with a black outline, lower third) for each caption and the end card. Write the settings in a script next to the export so it can be re-run. This gives a finished mp4 but not an editable RustCut project.
 
 ## 7. Finish
@@ -97,3 +102,4 @@ Measured on scene 1 of The Quiet Exit (Seedance 2.0 Fast, 15 s, 720x1280, about 
 - **Prompt wording that helped.** Name the second each line starts ("At exactly 7s her lips move ... ending by 8s"), say the other mouth stays closed, and say "lips must match the audio exactly".
 - **Scars and tiny marks** come out much brighter than on the sheet when written as "scar"; "thin, faint, skin-toned scar, not bright" removed it entirely. Treat such marks as optional.
 - **Retakes:** a second take costs the same $3.63. Plan for one per scene at most.
+- **Short-form timing (ep4 hook):** takes drift (a 15 s scene put its last shot at 13.3 s, not 10 s), so place spoken lines in the editor, not by the plan. Choose the music's start so its first drop lands on a scene cut, and trim scene tails to whole beats (`build_project.py` does both). Put the intro card under a dip to black and the outro under a 4-beat dip to black.
