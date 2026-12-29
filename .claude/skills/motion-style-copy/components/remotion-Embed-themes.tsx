@@ -7,7 +7,7 @@ const fontHandle = typeof document !== "undefined" ? delayRender("fonts") : 0;
 if (typeof document !== "undefined") {
   const link = document.createElement("link");
   link.rel = "stylesheet";
-  link.href = "https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=Montserrat:wght@500;700&family=Outfit:wght@500;700&family=JetBrains+Mono:wght@400&display=block";
+  link.href = "https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=Montserrat:wght@500;700&family=Outfit:wght@500;700&family=Open+Sans:wght@500;700&family=Playfair+Display:wght@700&family=JetBrains+Mono:wght@400&display=block";
   document.head.appendChild(link);
   link.onload = () => {
     Promise.all([
@@ -17,6 +17,8 @@ if (typeof document !== "undefined") {
       document.fonts.load("700 40px Montserrat"),
       document.fonts.load("500 30px Outfit"),
       document.fonts.load("700 40px Outfit"),
+      document.fonts.load("500 30px 'Open Sans'"),
+      document.fonts.load("700 40px 'Playfair Display'"),
       document.fonts.load("400 28px 'JetBrains Mono'"),
     ]).then(() => continueRender(fontHandle));
   };
@@ -41,7 +43,7 @@ const scramble = (target: string, progress: number, frame: number, seed: number)
     .join("");
 };
 
-export type EmbedProps = { offsetX?: number; offsetY?: number; scale?: number; dark?: boolean; theme?: "light" | "dark" | "amber" };
+export type EmbedProps = { offsetX?: number; offsetY?: number; scale?: number; dark?: boolean; theme?: "light" | "dark" | "amber" | "ember" };
 
 // v4: navy glass cards with cyan edges (style reference), same layout and timing.
 const LIGHT = { cardBg: "#FFFFFF", border: "2px solid #D8D2C8", radius: 10, shadow: "0 12px 24px rgba(31,27,36,0.18)", font: "Inter", weight: 400, text: INK, band: PINK, nums: "#5E6B7A", label: INK, labelSoft: "#5E6B7A", line: INK };
@@ -49,10 +51,13 @@ const LIGHT = { cardBg: "#FFFFFF", border: "2px solid #D8D2C8", radius: 10, shad
 const AMBER = { cardBg: "linear-gradient(180deg, #1b2534 0%, #111a27 100%)", border: "2px solid rgba(243,230,208,0.42)", radius: 16, shadow: "0 16px 34px rgba(0,0,0,0.6)", font: "Outfit", weight: 500, text: "#F3E6D0", band: "#F5A65B", nums: "#F5A65B", label: "#F3E6D0", labelSoft: "#B8AD9C", line: "#F5A65B" };
 const DARK = { cardBg: "linear-gradient(180deg, #1d3a57 0%, #0c2239 100%)", border: "2px solid rgba(74,179,240,0.85)", radius: 16, shadow: "0 0 28px rgba(74,179,240,0.22), 0 18px 36px rgba(0,0,0,0.55)", font: "Montserrat", weight: 500, text: "#E6F0FA", band: "#4AB3F0", nums: "#7CC4F0", label: "#FFFFFF", labelSoft: "#B9CDE0", line: "#4AB3F0" };
 
+// v6: Ember Paper — cream paper cards with orange edges, dark brown text, orange band and numbers.
+const EMBER = { cardBg: "linear-gradient(180deg, #fffdf8 0%, #fbf3e7 100%)", border: "2px solid rgba(255,93,0,0.75)", radius: 16, shadow: "0 10px 26px rgba(140,70,20,0.16)", font: "Open Sans", weight: 500, text: "#2B1F15", band: "#FF5D00", nums: "#DB4C00", label: "#2B1F15", labelSoft: "#7A6A5A", line: "#FF5D00" };
+
 export const Embed: React.FC<EmbedProps> = ({ offsetX = 0, offsetY = 0, scale = 1, dark = false, theme }) => {
   const frame = useCurrentFrame();
-  const T = theme === "amber" ? AMBER : theme === "dark" || dark ? DARK : LIGHT;
-  const titleFont = theme === "amber" ? "Outfit" : dark ? "Montserrat" : "Inter";
+  const T = theme === "ember" ? EMBER : theme === "amber" ? AMBER : theme === "dark" || dark ? DARK : LIGHT;
+  const titleFont = theme === "ember" ? "Playfair Display" : theme === "amber" ? "Outfit" : dark ? "Montserrat" : "Inter";
   const labelIn = f(20.5);
   const labelOut = f(24.0);
   return (

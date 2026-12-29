@@ -8,8 +8,11 @@ description: Copy the motion-graphics style of a YouTube video (or a saved style
 Proven on the **RAG explainer** (HyperFrames scenes + a Remotion insert + a presenter picture):
 - **v4 Navy Glass**, from a screen-recording tutorial whose only graphics were two short title cards.
 - **v5 Amber Line**, from an explainer full of line-art diagrams.
+- **v6 Ember Paper**, from a news-commentary video that keeps its own graphics layout (headline, chips, boxed presenter) on screen almost the whole time; it was 15 minutes long, so the download was 58 MB.
 
-Each took one download (about 20–25 MB) and nothing paid. Folder: `C:/Users/sales/Videos/RustCut AI/RAG explainer/` (`hyperframes-v4`, `hyperframes-v5`, `style-reference*`, `remotion`).
+Each took one download (20–60 MB) and nothing paid. Folder: `C:/Users/sales/Videos/RustCut AI/RAG explainer/` (`hyperframes-v4`, `hyperframes-v5`, `hyperframes-v6`, `style-reference*`, `remotion`).
+
+A light style on a project built dark (v5 → v6) is still mostly a variable and `sed` swap. Turn dark fills into cream, cream lines into ink, and black shadows into soft brown. Then fix what the swap breaks: text that was light on a dark bubble, and the accent colour as text, which often needs a darker shade to reach 3:1 contrast on a light ground.
 
 ```bash
 K=.claude/skills/motion-style-copy
@@ -26,8 +29,9 @@ HF="npx --yes hyperframes@0.10.81"                     # plain `npx hyperframes`
 |---|---|---|---|---|
 | **Navy Glass** | `styles/navy-glass.md` | Navy radial ground; glass cards (blue gradient fill, thin cyan edge, soft glow); white Montserrat; amber for "the thing to follow" | Numbered tiles fly in and settle; one pushes to centre; 3D Y-flip from number to label; hard cuts | `components/navy-glass/`: `step-tiles.html` (row of 6 flip tiles), `presenter-square.html` (moving square), `root-vars.css` |
 | **Amber Line** | `styles/amber-line.md` | Slate ground with an amber dot grid and warm top glow; cream line-art icons on dark discs; amber = "this one, now"; amber mono numbers; Outfit | Disc pops then its icon draws on; connectors draw; progress dots light in turn; amber neon title that flickers on; presenter shrinks from full frame into a gold-edged 3:4 box on the right | `components/amber-line/`: `icon-nodes.html` (row of 6 icon nodes + dots), `presenter-box.html`, `root-vars.css` |
+| **Ember Paper** | `styles/ember-paper.md` | Cream paper with an orange glow at the edges and a faint dot grid; bold serif headline (Playfair Display) with an orange italic payoff; cream chips with an orange edge and left bar (Open Sans 800 caps); kicker pill and progress dots | Chips build as each point is said: the newest lands solid orange, every earlier one dims (green check); headline and kicker swap per topic; progress pill slides; presenter in a thick glowing orange-framed box at the bottom right | `components/ember-paper/`: `chip-column.html` (headline + kicker + dots + chip column), `presenter-box.html`, `root-vars.css` |
 
-`components/remotion-Embed-themes.tsx` is the RAG Remotion card insert with `theme: "light" | "dark" | "amber"` and `offsetX/offsetY/scale` props: copy the theme objects (LIGHT/DARK/AMBER) as the pattern for a new style.
+`components/remotion-Embed-themes.tsx` is the RAG Remotion card insert with `theme: "light" | "dark" | "amber" | "ember"` and `offsetX/offsetY/scale` props: copy the theme objects (LIGHT/DARK/AMBER/EMBER) as the pattern for a new style.
 
 **A saved style by name** (no link): skip steps 1–3, copy the style file to `$NEW/design.md`, and go to step 4.
 
