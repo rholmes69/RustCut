@@ -73,6 +73,43 @@ pub fn keyframe_expr(keys: &[Keyframe], var: &str) -> String {
     format!("if(lt({var},{:.5}),{:.5},{body})", first.time, first.value)
 }
 
+/// Windows refuses a command line over 32 767 characters ("The filename or extension is
+/// too long", os error 206). A long cut has hundreds of inputs, nearly all under one
+/// project folder: when the command is long, give the inputs relative to their common
+/// folder and return that folder, for ffmpeg to be started in.
+pub fn shorten_inputs(args: &mut [String]) -> Option<PathBuf> {
+    const LIMIT: usize = 24_000;
+    if args.iter().map(|a| a.len() + 3).sum::<usize>() < LIMIT {
+        return None;
+    }
+    let norm = |s: &str| s.replace('\\', "/");
+    let is_abs = |s: &str| {
+        let b = s.as_bytes();
+        b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'/' || b[2] == b'\\')
+    };
+    let inputs: Vec<usize> = (1..args.len()).filter(|&i| args[i - 1] == "-i" && is_abs(&args[i])).collect();
+    // The longest folder (ending in '/') that every input starts with, compared without case.
+    let mut base: Option<String> = None;
+    for &i in &inputs {
+        let p = norm(&args[i]);
+        let dir = &p[..p.rfind('/').map_or(0, |n| n + 1)];
+        base = Some(match base {
+            None => dir.to_string(),
+            Some(b) => {
+                let common = b.chars().zip(dir.chars()).take_while(|(x, y)| x.eq_ignore_ascii_case(y)).count();
+                let cut = b[..common].rfind('/').map_or(0, |n| n + 1);
+                b[..cut].to_string()
+            }
+        });
+    }
+    let base = base.filter(|b| b.len() > 3)?;
+    for &i in &inputs {
+        let p = norm(&args[i]);
+        args[i] = p[base.len()..].to_string();
+    }
+    Some(PathBuf::from(base))
+}
+
 /// `-filter_complex <graph>`, or for long graphs (Windows limits a command line to
 /// ~32 000 characters) `-/filter_complex <file>` with the graph written to `work`.
 pub fn filter_complex_args(filter: String, work: &Path) -> Result<Vec<String>> {
@@ -379,7 +416,9 @@ pub fn build_graph(
                     } else {
                         args.extend(["-ss".into(), num(clip.source_in), "-t".into(), num(clip.duration * clip.speed)]);
                     }
-                    args.push("-i".into());
+                    // One decoder thread per input: a long cut opens hundreds of inputs at once,
+                    // and default threading ran Windows out of memory ("get_buffer() failed").
+                    args.extend(["-threads".into(), "1".into(), "-i".into()]);
                     args.push(media.path.to_string_lossy().into_owned());
                     let idx = inputs;
                     inputs += 1;
@@ -388,7 +427,7 @@ pub fn build_graph(
 
                     if let Some(plate) = clip.background_plate.and_then(|m| project.media(m)).filter(|_| want_video) {
                         args.extend(["-loop".into(), "1".into(), "-framerate".into(), fps.to_string()]);
-                        args.extend(["-t".into(), num(clip.duration), "-i".into(), plate.path.to_string_lossy().into_owned()]);
+                        args.extend(["-t".into(), num(clip.duration), "-threads".into(), "1".into(), "-i".into(), plate.path.to_string_lossy().into_owned()]);
                         let pidx = inputs;
                         inputs += 1;
                         let p = format!("plate{layer}");
@@ -524,7 +563,7 @@ pub fn build_graph(
                             }
                             args.extend(["-ss".into(), num(src), "-t".into(), num(d * clip.speed + 0.2)]);
                         }
-                        args.push("-i".into());
+                        args.extend(["-threads".into(), "1".into(), "-i".into()]);
                         args.push(media.path.to_string_lossy().into_owned());
                         let idx = inputs;
                         inputs += 1;
@@ -736,8 +775,9 @@ pub fn run(
             }
             None => project,
         };
-        let args = build_args(project, settings, &work)?;
-        let finished = ffmpeg::run_with_progress(&args, project.duration(), cancel, &mut on_progress)?;
+        let mut args = build_args(project, settings, &work)?;
+        let cwd = shorten_inputs(&mut args);
+        let finished = ffmpeg::run_with_progress_in(&args, cwd.as_deref(), project.duration(), cancel, &mut on_progress)?;
         if !finished {
             let _ = std::fs::remove_file(&settings.path);
             return Ok(false);
@@ -811,6 +851,26 @@ impl ExportJob {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn long_command_lines_use_relative_inputs() {
+        let dir = "C:/Users/me/Videos/RustCut AI/Song music video";
+        let mut args: Vec<String> = vec!["-y".into()];
+        for n in 0..300 {
+            args.extend(["-threads".into(), "1".into(), "-i".into(), format!("{dir}\\RustCut AI\\lipsync\\take-{n}.mp4")]);
+        }
+        args.extend(["-i".into(), format!("{dir}/song.wav"), "-f".into(), "lavfi".into(), "-i".into(), "color=c=black".into()]);
+        args.push("C:/out/video.mp4".into());
+        let base = shorten_inputs(&mut args).expect("shortened");
+        assert_eq!(base, PathBuf::from(format!("{dir}/")));
+        assert!(args.contains(&"RustCut AI/lipsync/take-7.mp4".to_string()));
+        assert!(args.contains(&"song.wav".to_string()));
+        assert!(args.contains(&"color=c=black".to_string()), "lavfi inputs untouched");
+        assert_eq!(args.last().unwrap(), "C:/out/video.mp4", "the output stays absolute");
+        assert!(args.iter().map(|a| a.len() + 3).sum::<usize>() < 32_000);
+        let mut short: Vec<String> = vec!["-i".into(), format!("{dir}/a.mp4")];
+        assert!(shorten_inputs(&mut short).is_none(), "short commands are left alone");
+    }
+
     use super::*;
     use crate::model::*;
 
