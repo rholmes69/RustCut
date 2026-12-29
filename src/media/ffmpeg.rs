@@ -60,9 +60,24 @@ pub fn run_with_progress(
     args: &[String],
     total: f64,
     cancel: &AtomicBool,
+    on_progress: impl FnMut(f32),
+) -> Result<bool> {
+    run_with_progress_in(args, None, total, cancel, on_progress)
+}
+
+/// [`run_with_progress`], with ffmpeg started in `cwd` (so inputs can be given as relative paths).
+pub fn run_with_progress_in(
+    args: &[String],
+    cwd: Option<&std::path::Path>,
+    total: f64,
+    cancel: &AtomicBool,
     mut on_progress: impl FnMut(f32),
 ) -> Result<bool> {
-    let mut child = command(&ffmpeg_bin())
+    let mut cmd = command(&ffmpeg_bin());
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    let mut child = cmd
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

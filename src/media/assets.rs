@@ -13,6 +13,38 @@ use std::thread;
 const THUMB_W: u32 = 256;
 const THUMB_H: u32 = 144;
 
+/// How many background ffmpeg jobs (probes, thumbnails, waveforms) may run at once.
+/// Opening a big project used to start one ffmpeg per media item all together
+/// (70+ on a 261-item project), which ran Windows out of memory: "ffmpeg.exe -
+/// Application Error 0xc000012d".
+const MAX_JOBS: usize = 4;
+
+static JOBS: (std::sync::Mutex<usize>, std::sync::Condvar) = (std::sync::Mutex::new(0), std::sync::Condvar::new());
+
+/// A slot in the background-job limit; the slot is given back when dropped.
+struct JobSlot;
+
+impl JobSlot {
+    fn take() -> Self {
+        let (lock, cvar) = &JOBS;
+        let mut running = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while *running >= MAX_JOBS {
+            running = cvar.wait(running).unwrap_or_else(|e| e.into_inner());
+        }
+        *running += 1;
+        JobSlot
+    }
+}
+
+impl Drop for JobSlot {
+    fn drop(&mut self) {
+        let (lock, cvar) = &JOBS;
+        let mut running = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *running = running.saturating_sub(1);
+        cvar.notify_one();
+    }
+}
+
 enum AssetEvent {
     Probed { path: PathBuf, result: Result<ProbeInfo, String> },
     Thumbnail { media: Id, path: PathBuf, width: u32, height: u32, rgba: Vec<u8> },
@@ -62,6 +94,7 @@ impl AssetManager {
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
         thread::spawn(move || {
+            let _slot = JobSlot::take();
             let result = ffmpeg::probe(&path).map_err(|e| e.to_string());
             let _ = tx.send(AssetEvent::Probed { path, result });
             ctx.request_repaint();
@@ -86,6 +119,7 @@ impl AssetManager {
         let ctx = self.ctx.clone();
         let m = media.clone();
         thread::spawn(move || {
+            let _slot = JobSlot::take();
             if m.has_video() {
                 let (w, h) = ffmpeg::fit_within(m.width, m.height, THUMB_W, THUMB_H);
                 let t = if m.duration > 0.0 { (m.duration * 0.1).min(1.0) } else { 0.0 };
@@ -172,4 +206,33 @@ fn sample_picture() -> (u32, u32, Vec<u8>) {
         }
     }
     (w, h, rgba)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn background_jobs_are_limited() {
+        static NOW: AtomicUsize = AtomicUsize::new(0);
+        static MAX: AtomicUsize = AtomicUsize::new(0);
+        let handles: Vec<_> = (0..24)
+            .map(|_| {
+                thread::spawn(|| {
+                    let _slot = JobSlot::take();
+                    let n = NOW.fetch_add(1, Ordering::SeqCst) + 1;
+                    MAX.fetch_max(n, Ordering::SeqCst);
+                    thread::sleep(std::time::Duration::from_millis(15));
+                    NOW.fetch_sub(1, Ordering::SeqCst);
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        let max = MAX.load(Ordering::SeqCst);
+        assert!(max >= 1 && max <= MAX_JOBS, "{max} jobs ran at once");
+        assert_eq!(*JOBS.0.lock().unwrap(), 0, "every slot was given back");
+    }
 }
