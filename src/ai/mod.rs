@@ -21,6 +21,7 @@ pub mod social_assets;
 pub mod social_copy;
 pub mod music_video;
 pub mod openrouter;
+pub mod motion_control;
 pub mod references;
 pub mod reframe;
 pub mod rough_cut;

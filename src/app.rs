@@ -88,6 +88,7 @@ pub struct EditorApp {
     /// The last video exported in this session, offered for uploading.
     pub last_export: Option<PathBuf>,
     pub lipsync_studio: ui::lipsync_studio::LipSyncStudioUi,
+    pub motion_control: ui::motion_control::MotionControlUi,
     pub drive_link: ui::drive_link::DriveLinkUi,
     pub brand_kit: ui::brand_kit::BrandKitUi,
     pub toast: Option<Toast>,
@@ -157,6 +158,7 @@ impl EditorApp {
             calendar: Default::default(),
             last_export: None,
             lipsync_studio: Default::default(),
+            motion_control: Default::default(),
             drive_link: Default::default(),
             brand_kit: Default::default(),
             toast: None,
@@ -983,6 +985,7 @@ impl eframe::App for EditorApp {
         ui::youtube::poll(self);
         ui::calendar::poll(self);
         ui::lipsync_studio::poll(self, ctx);
+        ui::motion_control::poll(self);
         ui::drive_link::poll(self);
         ui::color::poll_scopes(ctx, self);
         self.handle_shortcuts(ctx);
@@ -1021,6 +1024,7 @@ impl eframe::App for EditorApp {
         ui::youtube::window(ctx, self);
         ui::calendar::window(ctx, self);
         ui::lipsync_studio::window(ctx, self);
+        ui::motion_control::window(ctx, self);
         ui::drive_link::window(ctx, self);
 
         self.handle_dropped_files(ctx);
