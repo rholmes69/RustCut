@@ -19,6 +19,7 @@ ap.add_argument("name")
 ap.add_argument("prompt")
 ap.add_argument("refs", nargs="+")
 ap.add_argument("--n", type=int, default=2)
+ap.add_argument("--aspect", default="16:9")
 a = ap.parse_args()
 cfg = json.load(open(os.path.expandvars(r"%APPDATA%\RustCut\ai.json"), encoding="utf-8-sig"))
 mime = lambda p: "image/jpeg" if p.lower().endswith((".jpg", ".jpeg")) else "image/png"
@@ -29,7 +30,7 @@ for i in range(a.n):
     r = requests.post("https://openrouter.ai/api/v1/images", timeout=300,
                       headers={"Authorization": "Bearer " + cfg["api_key"]},
                       json={"model": cfg.get("image_model") or "google/gemini-3.1-flash-image", "prompt": a.prompt, "n": 1,
-                            "aspect_ratio": "16:9", "input_references": refs})
+                            "aspect_ratio": a.aspect, "input_references": refs})
     j = r.json()
     b64 = ((j.get("data") or [{}])[0]).get("b64_json") or ""
     if not b64:
