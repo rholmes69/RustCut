@@ -106,6 +106,10 @@ pub fn show(ctx: &Context, app: &mut EditorApp) {
                         crate::ui::youtube::open_for(app, None);
                         ui.close_menu();
                     }
+                    if ui.button("📸 Post to Instagram…").on_hover_text("Make a 9:16 Reel from the video, write the caption and post it as a Reel").clicked() {
+                        crate::ui::instagram::open_for(app, None);
+                        ui.close_menu();
+                    }
                     if ui.button("📅 Schedule content…").on_hover_text("Put release days, premieres and posting slots on your Google Calendar with reminders").clicked() {
                         crate::ui::calendar::open(app);
                         ui.close_menu();

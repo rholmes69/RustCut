@@ -1,0 +1,169 @@
+<template>
+  <style>
+    /* v5 step row (absolute 14.4–46.0 s; local = absolute − 14.4).
+       Style reference (Amber Line): dark discs appear first, then their cream line-art icon draws on;
+       connectors draw between them; the step being explained turns amber, and the dots on the
+       connector before it light up one after another. Row sits above the 72% content frame
+       (which starts at y 170) and left of her box (x 1480+). */
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    .node {
+      position: absolute;
+      top: 22px;
+      width: 200px;
+      height: 140px;
+      margin-left: -100px;
+    }
+    .disc {
+      position: absolute;
+      left: 58px;
+      top: 0;
+      width: 84px;
+      height: 84px;
+      border-radius: 50%;
+      background: linear-gradient(180deg, #1d2838 0%, #121b29 100%);
+      border: 2px solid rgba(243, 230, 208, 0.3);
+      box-shadow: 0 10px 22px rgba(0, 0, 0, 0.55);
+    }
+    .disc svg {
+      position: absolute;
+      left: 18px;
+      top: 18px;
+      width: 44px;
+      height: 44px;
+      overflow: visible;
+      color: #f3e6d0;
+    }
+    .disc svg * {
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-dasharray: 1;
+      stroke-dashoffset: 1;
+    }
+    .lbl {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 94px;
+      text-align: center;
+      font-family: "Outfit", sans-serif;
+      font-weight: 600;
+      font-size: 28px;
+      color: #f3e6d0;
+      white-space: nowrap;
+    }
+    .wire {
+      position: absolute;
+      top: 64px;
+      width: 156px;
+      height: 2px;
+      background: rgba(243, 230, 208, 0.28);
+      transform-origin: 0 50%;
+    }
+    .dot {
+      position: absolute;
+      top: 59px;
+      width: 12px;
+      height: 12px;
+      margin-left: -6px;
+      border-radius: 50%;
+      background: #3a3a3c;
+      border: 1px solid rgba(243, 230, 208, 0.35);
+    }
+    #n1 { left: 140px; }
+    #n2 { left: 380px; }
+    #n3 { left: 620px; }
+    #n4 { left: 860px; }
+    #n5 { left: 1100px; }
+    #n6 { left: 1340px; }
+  </style>
+  <div id="root" data-composition-id="steps" data-width="1920" data-height="1080">
+    <div id="row" class="clip" data-start="0" data-duration="31.6">
+      <!-- connectors (between disc edges: 182→338, 422→578, …) and their progress dots -->
+      <div id="w1" class="wire" style="left: 182px"></div>
+      <div id="w2" class="wire" style="left: 422px"></div>
+      <div id="w3" class="wire" style="left: 662px"></div>
+      <div id="w4" class="wire" style="left: 902px"></div>
+      <div id="w5" class="wire" style="left: 1142px"></div>
+      <div class="dot d1" style="left: 221px"></div><div class="dot d1" style="left: 260px"></div><div class="dot d1" style="left: 299px"></div>
+      <div class="dot d2" style="left: 461px"></div><div class="dot d2" style="left: 500px"></div><div class="dot d2" style="left: 539px"></div>
+      <div class="dot d3" style="left: 701px"></div><div class="dot d3" style="left: 740px"></div><div class="dot d3" style="left: 779px"></div>
+      <div class="dot d4" style="left: 941px"></div><div class="dot d4" style="left: 980px"></div><div class="dot d4" style="left: 1019px"></div>
+      <div class="dot d5" style="left: 1181px"></div><div class="dot d5" style="left: 1220px"></div><div class="dot d5" style="left: 1259px"></div>
+
+      <div id="n1" class="node">
+        <div class="disc"><svg viewBox="0 0 48 48"><circle cx="13" cy="35" r="5" pathLength="1" /><circle cx="13" cy="13" r="5" pathLength="1" /><line x1="17" y1="31" x2="40" y2="10" pathLength="1" /><line x1="17" y1="17" x2="40" y2="38" pathLength="1" /></svg></div>
+        <div class="lbl">Chunk</div>
+      </div>
+      <div id="n2" class="node">
+        <div class="disc"><svg viewBox="0 0 48 48"><path d="M13 9 H8 V39 H13" pathLength="1" /><path d="M35 9 H40 V39 H35" pathLength="1" /><line x1="15" y1="17" x2="33" y2="17" pathLength="1" /><line x1="15" y1="24" x2="28" y2="24" pathLength="1" /><line x1="15" y1="31" x2="31" y2="31" pathLength="1" /></svg></div>
+        <div class="lbl">Embed</div>
+      </div>
+      <div id="n3" class="node">
+        <div class="disc"><svg viewBox="0 0 48 48"><ellipse cx="24" cy="11" rx="13" ry="5" pathLength="1" /><path d="M11 11 V37 A13 5 0 0 0 37 37 V11" pathLength="1" /><path d="M11 24 A13 5 0 0 0 37 24" pathLength="1" /></svg></div>
+        <div class="lbl">Store</div>
+      </div>
+      <div id="n4" class="node">
+        <div class="disc"><svg viewBox="0 0 48 48"><circle cx="21" cy="21" r="12" pathLength="1" /><line x1="30" y1="30" x2="41" y2="41" pathLength="1" /></svg></div>
+        <div class="lbl">Retrieve</div>
+      </div>
+      <div id="n5" class="node">
+        <div class="disc"><svg viewBox="0 0 48 48"><rect x="7" y="6" width="24" height="32" rx="3" pathLength="1" /><line x1="12" y1="14" x2="26" y2="14" pathLength="1" /><line x1="12" y1="21" x2="26" y2="21" pathLength="1" /><line x1="12" y1="28" x2="20" y2="28" pathLength="1" /><line x1="37" y1="29" x2="37" y2="43" pathLength="1" /><line x1="30" y1="36" x2="44" y2="36" pathLength="1" /></svg></div>
+        <div class="lbl">Augment</div>
+      </div>
+      <div id="n6" class="node">
+        <div class="disc"><svg viewBox="0 0 48 48"><path d="M24 5 L28.5 19.5 L43 24 L28.5 28.5 L24 43 L19.5 28.5 L5 24 L19.5 19.5 Z" pathLength="1" /></svg></div>
+        <div class="lbl">Generate</div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const L = (t) => t - 14.4;
+    const AMBER = "#f5a65b";
+    const CREAM = "#f3e6d0";
+
+    // Build-in (14.5): each disc pops, its icon draws on, its label rises; connectors draw between.
+    [1, 2, 3, 4, 5, 6].forEach((k, i) => {
+      const t = 0.1 + i * 0.12;
+      tl.fromTo("#n" + k + " .disc", { scale: 0.6, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.3, ease: "back.out(1.7)" }, t);
+      tl.to("#n" + k + " svg *", { strokeDashoffset: 0, duration: 0.45, ease: "power1.inOut" }, t + 0.15);
+      tl.fromTo("#n" + k + " .lbl", { y: 10, opacity: 0 }, { y: 0, opacity: 0.55, duration: 0.3, ease: "power2.out" }, t + 0.2);
+      if (k < 6) tl.fromTo("#w" + k, { scaleX: 0 }, { scaleX: 1, duration: 0.3, ease: "power1.inOut" }, t + 0.2);
+    });
+    tl.fromTo(".dot", { opacity: 0 }, { opacity: 1, duration: 0.3 }, 0.9);
+
+    // Each step turns amber on its word; the dots leading into it light up one by one.
+    const ON = { color: AMBER, duration: 0.3 };
+    const stepAt = [15.55, 20.5, 24.25, 31.15, 37.25, 40.65]; // cut, embedding, filed, pulls, prompt, answers
+    stepAt.forEach((t, i) => {
+      const k = i + 1;
+      const s = L(t);
+      if (k > 1) {
+        tl.to(".d" + (k - 1), { backgroundColor: AMBER, borderColor: AMBER, boxShadow: "0 0 14px rgba(245, 166, 91, 0.9)", duration: 0.12, stagger: 0.1 }, s - 0.35);
+        tl.to("#w" + (k - 1), { backgroundColor: "rgba(245, 166, 91, 0.6)", duration: 0.3 }, s - 0.35);
+        tl.to("#n" + (k - 1) + " svg", { color: CREAM, duration: 0.3 }, s);
+        tl.to("#n" + (k - 1) + " .lbl", { color: CREAM, opacity: 0.75, duration: 0.3 }, s);
+        tl.to("#n" + (k - 1) + " .disc", { borderColor: "rgba(243, 230, 208, 0.3)", boxShadow: "0 10px 22px rgba(0, 0, 0, 0.55)", duration: 0.3 }, s);
+      }
+      tl.to("#n" + k + " svg", ON, s);
+      tl.to("#n" + k + " .lbl", { color: AMBER, opacity: 1, duration: 0.3 }, s);
+      tl.to("#n" + k + " .disc", { borderColor: AMBER, boxShadow: "0 0 26px rgba(245, 166, 91, 0.55), 0 10px 22px rgba(0, 0, 0, 0.55)", duration: 0.3 }, s);
+      tl.fromTo("#n" + k + " .disc", { scale: 1 }, { scale: 1.12, duration: 0.15, yoyo: true, repeat: 1, ease: "power2.out" }, s);
+    });
+
+    // The row leaves before the close (45.25).
+    [1, 2, 3, 4, 5, 6].forEach((k, i) => {
+      tl.to("#n" + k, { y: -160, opacity: 0, duration: 0.35, ease: "power2.in" }, L(45.25) + i * 0.04);
+    });
+    tl.to([".wire", ".dot"], { opacity: 0, duration: 0.3 }, L(45.25));
+    window.__timelines["steps"] = tl;
+  </script>
+</template>

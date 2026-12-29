@@ -1,0 +1,269 @@
+<template>
+  <style>
+    /* v6 Ember Paper overlay (absolute 7.0–46.0 s; local = absolute − 7.0).
+       Style reference: a kicker pill and a serif headline with an orange italic phrase at the top left,
+       progress dots at the top right, and a column of chips that builds as each point is said:
+       the newest chip lands solid orange ("this one, now") and every earlier chip dims.
+       Column x 1515–1868 (her box's width), y 214–618, above her box (y 648+).
+       The desk scene sits at y 204+ and x ≤ 1454, so nothing here crosses it. */
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    .kicker {
+      position: absolute;
+      left: 60px;
+      top: 30px;
+      height: 46px;
+      padding: 0 22px 0 18px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border: 2.5px solid #ff5d00;
+      border-radius: 23px;
+      background: #fffcf4;
+      font-family: "Open Sans", sans-serif;
+      font-weight: 800;
+      font-size: 22px;
+      letter-spacing: 0.02em;
+      color: #2b1f15;
+      white-space: nowrap;
+    }
+    .kicker::before {
+      content: "";
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #ff5d00;
+    }
+    .head {
+      position: absolute;
+      left: 58px;
+      top: 88px;
+      font-family: "Playfair Display", serif;
+      font-weight: 700;
+      font-size: 76px;
+      line-height: 1.1;
+      color: #2b1f15;
+      white-space: nowrap;
+    }
+    .head em {
+      font-style: italic;
+      color: #db4c00;
+    }
+    .pdot {
+      position: absolute;
+      top: 47px;
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      background: #ddcfb6;
+    }
+    #pill {
+      position: absolute;
+      top: 47px;
+      width: 34px;
+      height: 13px;
+      border-radius: 7px;
+      background: #ff5d00;
+      opacity: 0;
+    }
+    .chip {
+      position: absolute;
+      left: 1515px;
+      width: 353px;
+      height: 58px;
+      border-radius: 12px;
+      background: #fffcf4;
+      border: 2px solid #ff5d00;
+      box-shadow: 0 6px 16px rgba(140, 70, 20, 0.14);
+    }
+    .chip .fill {
+      position: absolute;
+      inset: -2px;
+      border-radius: 12px;
+      background: #ef5600;
+      opacity: 0;
+    }
+    .chip .bar {
+      position: absolute;
+      left: 10px;
+      top: 11px;
+      width: 5px;
+      height: 32px;
+      border-radius: 3px;
+      background: #ff5d00;
+    }
+    .chip .chk {
+      position: absolute;
+      left: 12px;
+      top: 14px;
+      width: 26px;
+      height: 26px;
+      opacity: 0;
+    }
+    .chip .t {
+      position: absolute;
+      left: 30px;
+      right: 12px;
+      top: 0;
+      height: 54px;
+      display: flex;
+      align-items: center;
+      font-family: "Open Sans", sans-serif;
+      font-weight: 800;
+      font-size: 25px;
+      letter-spacing: 0;
+      color: #2b1f15;
+      white-space: nowrap;
+    }
+    .chip.done .t {
+      left: 48px;
+    }
+    /* the reference's dark chip, with a red cross */
+    .chip.navy {
+      background: #1f2633;
+      border-color: #1f2633;
+    }
+    .chip.navy .t {
+      left: 50px;
+      color: #ffffff;
+    }
+    .x {
+      position: absolute;
+      left: 12px;
+      top: 14px;
+      width: 26px;
+      height: 26px;
+    }
+  </style>
+  <div id="root" data-composition-id="steps" data-width="1920" data-height="1080" data-layout-allow-overlap>
+    <!-- kicker pills (one per phase, cross-fading in place) -->
+    <div id="k0" class="kicker clip" data-start="0.4" data-duration="8.3">THE PROBLEM</div>
+    <div id="k1" class="kicker clip" data-start="8.4" data-duration="5.3">STEP 1 // CHUNK</div>
+    <div id="k2" class="kicker clip" data-start="13.4" data-duration="4.0">STEP 2 // EMBED</div>
+    <div id="k3" class="kicker clip" data-start="17.15" data-duration="7.1">STEP 3 // STORE</div>
+    <div id="k4" class="kicker clip" data-start="24.05" data-duration="6.3">STEP 4 // RETRIEVE</div>
+    <div id="k5" class="kicker clip" data-start="30.15" data-duration="3.6">STEP 5 // AUGMENT</div>
+    <div id="k6" class="kicker clip" data-start="33.55" data-duration="5.45">STEP 6 // GENERATE</div>
+
+    <!-- headlines -->
+    <div id="h0" class="head clip" data-start="0.4" data-duration="8.3">The real policy: <em>fourteen days.</em></div>
+    <div id="h1" class="head clip" data-start="8.4" data-duration="5.3">Cut the docs. <em>Small chunks.</em></div>
+    <div id="h2" class="head clip" data-start="13.4" data-duration="4.0">Words become <em>numbers.</em></div>
+    <div id="h3" class="head clip" data-start="17.15" data-duration="7.1">Filed by <em>meaning.</em></div>
+    <div id="h4" class="head clip" data-start="24.05" data-duration="6.3">Ask, then <em>pull the closest.</em></div>
+    <div id="h5" class="head clip" data-start="30.15" data-duration="3.6">Into <em>the prompt.</em></div>
+    <div id="h6" class="head clip" data-start="33.55" data-duration="5.45">Same AI. <em>Open book.</em></div>
+
+    <!-- progress dots (one per step), right-aligned to x 1868 -->
+    <div id="dots" class="clip" data-start="7.4" data-duration="31.6">
+      <div class="pdot" id="p1" style="left: 1736px"></div>
+      <div class="pdot" id="p2" style="left: 1760px"></div>
+      <div class="pdot" id="p3" style="left: 1784px"></div>
+      <div class="pdot" id="p4" style="left: 1808px"></div>
+      <div class="pdot" id="p5" style="left: 1832px"></div>
+      <div class="pdot" id="p6" style="left: 1856px"></div>
+      <div id="pill" style="left: 1726px"></div>
+    </div>
+
+    <!-- the problem (7.0–14.4) -->
+    <div id="c-a" class="chip clip" data-start="1.4" data-duration="6.6" style="top: 214px"><div class="fill"></div><div class="bar"></div><div class="t">POLICY: 14 DAYS</div></div>
+    <div id="c-b" class="chip navy clip" data-start="3.15" data-duration="4.85" style="top: 284px">
+      <svg class="x" viewBox="0 0 26 26"><circle cx="13" cy="13" r="13" fill="#d6342a" /><path d="M8.5 8.5 L17.5 17.5 M17.5 8.5 L8.5 17.5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" /></svg>
+      <div class="t">NEVER READ IT</div>
+    </div>
+    <div id="c-c" class="chip clip" data-start="4.75" data-duration="3.25" style="top: 354px"><div class="fill"></div><div class="bar"></div><div class="t">CLOSED-BOOK EXAM</div></div>
+    <div id="c-d" class="chip clip" data-start="6.4" data-duration="1.6" style="top: 424px"><div class="fill"></div><div class="bar"></div><div class="t">GIVE IT THE BOOK</div></div>
+
+    <!-- the six steps (14.4–46.0) -->
+    <div id="s1" class="chip clip" data-start="8.5" data-duration="30.3" style="top: 214px"><div class="fill"></div><div class="bar"></div><svg class="chk" viewBox="0 0 26 26"><circle cx="13" cy="13" r="13" fill="#2b875a" /><path d="M7.5 13.5 L11.5 17.5 L18.5 9.5" fill="none" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /></svg><div class="t">CUT INTO CHUNKS</div></div>
+    <div id="s2" class="chip clip" data-start="13.45" data-duration="25.35" style="top: 284px"><div class="fill"></div><div class="bar"></div><svg class="chk" viewBox="0 0 26 26"><circle cx="13" cy="13" r="13" fill="#2b875a" /><path d="M7.5 13.5 L11.5 17.5 L18.5 9.5" fill="none" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /></svg><div class="t">TURN INTO NUMBERS</div></div>
+    <div id="s3" class="chip clip" data-start="17.2" data-duration="21.6" style="top: 354px"><div class="fill"></div><div class="bar"></div><svg class="chk" viewBox="0 0 26 26"><circle cx="13" cy="13" r="13" fill="#2b875a" /><path d="M7.5 13.5 L11.5 17.5 L18.5 9.5" fill="none" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /></svg><div class="t">FILE BY MEANING</div></div>
+    <div id="s4" class="chip clip" data-start="24.1" data-duration="14.7" style="top: 424px"><div class="fill"></div><div class="bar"></div><svg class="chk" viewBox="0 0 26 26"><circle cx="13" cy="13" r="13" fill="#2b875a" /><path d="M7.5 13.5 L11.5 17.5 L18.5 9.5" fill="none" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /></svg><div class="t">PULL THE CLOSEST</div></div>
+    <div id="s5" class="chip clip" data-start="30.2" data-duration="8.6" style="top: 494px"><div class="fill"></div><div class="bar"></div><svg class="chk" viewBox="0 0 26 26"><circle cx="13" cy="13" r="13" fill="#2b875a" /><path d="M7.5 13.5 L11.5 17.5 L18.5 9.5" fill="none" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /></svg><div class="t">ADD TO THE PROMPT</div></div>
+    <div id="s6" class="chip clip" data-start="33.6" data-duration="5.2" style="top: 564px"><div class="fill"></div><div class="bar"></div><svg class="chk" viewBox="0 0 26 26"><circle cx="13" cy="13" r="13" fill="#2b875a" /><path d="M7.5 13.5 L11.5 17.5 L18.5 9.5" fill="none" stroke="#ffffff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /></svg><div class="t">ANSWER + SOURCE</div></div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const L = (t) => t - 7.0;
+    const INK = "#2b1f15";
+
+    // Chip entrance (reference: a quick fade with a small rise, about 0.2 s).
+    const enter = (sel, t) => tl.fromTo(sel, { y: 12, opacity: 0 }, { y: 0, opacity: 1, duration: 0.25, ease: "power3.out" }, t);
+    // "This one, now": solid orange with white text.
+    const now = (id, t) => {
+      tl.set(id + " .fill", { opacity: 1 }, t);
+      tl.set(id + " .t", { color: "#ffffff" }, t);
+      tl.set(id + " .bar", { backgroundColor: "#ffffff" }, t);
+    };
+    // Earlier chips dim the moment a new one lands.
+    const dim = (id, t, check) => {
+      tl.to(id + " .fill", { opacity: 0, duration: 0.2, ease: "power1.out" }, t);
+      tl.to(id + " .t", { color: INK, duration: 0.2 }, t);
+      tl.to(id, { opacity: 0.5, duration: 0.2, ease: "power1.out" }, t);
+      if (check) {
+        tl.to(id + " .bar", { opacity: 0, duration: 0.15 }, t);
+        tl.to(id + " .chk", { opacity: 1, duration: 0.2 }, t);
+        tl.to(id + " .t", { x: 16, duration: 0.2, ease: "power2.out" }, t);
+      } else {
+        tl.to(id + " .bar", { backgroundColor: "#ff5d00", duration: 0.2 }, t);
+      }
+    };
+
+    // Kicker + headline swaps: the old one lifts away, the new one rises in.
+    const heads = [
+      ["#k0", "#h0", 7.5],
+      ["#k1", "#h1", 15.45],
+      ["#k2", "#h2", 20.45],
+      ["#k3", "#h3", 24.2],
+      ["#k4", "#h4", 31.1],
+      ["#k5", "#h5", 37.2],
+      ["#k6", "#h6", 40.6],
+    ];
+    heads.forEach(([k, h, t], i) => {
+      tl.fromTo(k, { y: 10, opacity: 0 }, { y: 0, opacity: 1, duration: 0.25, ease: "power3.out" }, L(t) - 0.1);
+      tl.fromTo(h, { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35, ease: "power3.out" }, L(t));
+      const next = heads[i + 1];
+      const out = next ? L(next[2]) - 0.25 : L(45.25);
+      tl.to([k, h], { y: -10, opacity: 0, duration: 0.2, ease: "power2.in" }, out);
+    });
+
+    // The problem (8.45 fourteen, 10.19 never read, 11.78 closed-book, 13.46 give it the book).
+    enter("#c-a", L(8.45));
+    tl.set("#c-a .t", { color: INK }, 0);
+    enter("#c-b", L(10.15));
+    dim("#c-a", L(10.15), false);
+    enter("#c-c", L(11.75));
+    now("#c-c", L(11.75));
+    tl.to("#c-b", { opacity: 0.5, duration: 0.2 }, L(11.75));
+    enter("#c-d", L(13.4));
+    now("#c-d", L(13.4));
+    dim("#c-c", L(13.4), false);
+    tl.to(["#c-a", "#c-b", "#c-c", "#c-d"], { y: -12, opacity: 0, duration: 0.25, ease: "power2.in", stagger: 0.04 }, L(14.5));
+
+    // The six steps: each lands solid orange on its word; the one before dims and gets a green check.
+    tl.fromTo("#dots", { opacity: 0 }, { opacity: 1, duration: 0.3 }, L(14.5));
+    const stepAt = [15.55, 20.5, 24.25, 31.15, 37.25, 40.65]; // cut, embedding, filed, pulls, prompt, answers
+    stepAt.forEach((t, i) => {
+      const k = i + 1;
+      const s = L(t) - 0.05;
+      enter("#s" + k, s);
+      now("#s" + k, s);
+      if (k > 1) {
+        dim("#s" + (k - 1), s, true);
+        tl.to("#p" + (k - 1), { backgroundColor: "#fe9f4e", duration: 0.2 }, s);
+      }
+      // the progress pill slides to this step's dot
+      if (k === 1) tl.to("#pill", { opacity: 1, duration: 0.2 }, s);
+      else tl.to("#pill", { x: (k - 1) * 24, duration: 0.3, ease: "power3.inOut" }, s);
+    });
+
+    // Everything leaves before the close (45.25).
+    for (let k = 1; k <= 6; k++) tl.to("#s" + k, { y: -12, opacity: 0, duration: 0.25, ease: "power2.in" }, L(45.25) + (k - 1) * 0.04);
+    tl.to("#dots", { opacity: 0, duration: 0.25 }, L(45.25));
+    window.__timelines["steps"] = tl;
+  </script>
+</template>

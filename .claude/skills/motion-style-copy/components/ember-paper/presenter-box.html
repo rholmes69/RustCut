@@ -1,0 +1,87 @@
+<template>
+  <style>
+    /* v6: her box at the bottom right (style reference: a rounded box with a thick glowing orange frame).
+       Absolute 7.0–46.7 s; local = absolute − 7.0. Box: 353 × 402 at (1515, 648). */
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    .face {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1920px;
+      height: 1080px;
+      object-fit: cover;
+      transform-origin: 0 0;
+    }
+    #pip-box {
+      position: absolute;
+      left: 1515px;
+      top: 648px;
+      width: 353px;
+      height: 402px;
+      border-radius: 22px;
+      overflow: hidden;
+      border: 7px solid #FF5D00;
+      box-shadow: 0 0 28px rgba(255, 93, 0, 0.5), 0 14px 30px rgba(140, 70, 20, 0.2);
+    }
+    /* presenter-still crop (157, 20) 645 wide → 353 × 402 (scale 0.5473) */
+    #pip-img {
+      position: absolute;
+      left: -85.93px;
+      top: -10.95px;
+      width: 1050.8px;
+      height: 591.1px;
+    }
+    /* warm light along the top edge of the box */
+    #pip-warm {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 0;
+      height: 90px;
+      background: linear-gradient(180deg, rgba(255, 93, 0, 0.28), rgba(255, 93, 0, 0));
+    }
+    #backdrop {
+      position: absolute;
+      inset: 0;
+      background: var(--ground);
+    }
+  </style>
+  <div id="root" data-composition-id="pip" data-width="1920" data-height="1080" data-layout-allow-overlap>
+    <img id="f-open" class="face clip" src="assets/talk-open-last.jpg" data-start="0" data-duration="1.1" />
+    <div id="pip-box" class="clip" data-start="0.6" data-duration="38.4">
+      <img id="pip-img" data-layout-allow-overflow src="assets/presenter-still.jpg" alt="" />
+      <div id="pip-warm"></div>
+    </div>
+    <div id="backdrop" class="clip" data-start="38.85" data-duration="0.85"></div>
+    <img id="f-close" class="face clip" src="assets/talk-close-first.jpg" data-start="38.5" data-duration="1.2" />
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const L = (t) => t - 7.0;
+    const BOX = { x: 1515, y: 648, w: 353, h: 402, r: 22 };
+    // Map an image region (rx, ry, rw wide, same 3:4 shape as the box) onto the box.
+    const crop = (rx, ry, rw) => {
+      const s = BOX.w / rw;
+      const rh = BOX.h / s;
+      return { x: BOX.x - rx * s, y: BOX.y - ry * s, scale: s, clipPath: `inset(${ry}px ${1920 - rx - rw}px ${1080 - ry - rh}px ${rx}px round ${BOX.r / s}px)` };
+    };
+    const FULL = { x: 0, y: 0, scale: 1, clipPath: "inset(0px 0px 0px 0px round 0px)" };
+
+    // 7.0: her full-frame opening shot shrinks into the box, then dissolves to the calm still.
+    tl.fromTo("#f-open", FULL, { ...crop(504, 40, 600), duration: 0.7, ease: "power3.inOut" }, 0);
+    tl.fromTo("#pip-box", { opacity: 0 }, { opacity: 1, duration: 0.35, ease: "power1.inOut" }, 0.65);
+    // 45.5: dissolve to the closing shot's first frame in the box, then grow back to full frame.
+    tl.set("#f-close", { ...crop(247, 20, 645), opacity: 0 }, L(45.5));
+    tl.to("#f-close", { opacity: 1, duration: 0.3, ease: "power1.inOut" }, L(45.5));
+    tl.to("#pip-box", { opacity: 0, duration: 0.1 }, L(45.8));
+    tl.fromTo("#backdrop", { opacity: 0 }, { opacity: 1, duration: 0.2, ease: "power1.out" }, L(45.85));
+    tl.to("#f-close", { ...FULL, duration: 0.6, ease: "power3.inOut" }, L(45.9));
+    tl.to(["#f-close", "#backdrop"], { opacity: 0, duration: 0.2, ease: "power1.in" }, L(46.5));
+    window.__timelines["pip"] = tl;
+  </script>
+</template>

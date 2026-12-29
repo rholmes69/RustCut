@@ -198,6 +198,9 @@ impl<W: Write> Server<W> {
             "generate_still" => self.generate_still(a, progress),
             "social_assets" => self.social_assets(a, progress),
             "social_copy" => self.social_copy(a, progress),
+            "instagram_status" => self.instagram_status(),
+            "instagram_reel" => self.instagram_reel(a, progress),
+            "instagram_post" => self.instagram_post(a, progress),
             "pick_frames" => self.pick_frames(a, progress),
             "background_fill" => self.background_fill(a, progress),
             "storyboard_plan" => self.storyboard_plan(a, progress),
@@ -1491,6 +1494,92 @@ impl<W: Write> Server<W> {
         let copy = sc::write_copy(&engine, &brief)?;
         let file = sc::save_copy(&crate::ai::social_assets::output_dir(self.path.as_deref(), &self.project.name), &copy)?;
         Ok(text_json(&json!({ "engine": engine.label(), "copy": copy, "file": file, "cost_usd": copy.cost })))
+    }
+
+    fn instagram_status(&mut self) -> Result<Vec<Value>> {
+        let a = crate::instagram::load();
+        let page = a.page();
+        let quota = page.and_then(|p| crate::instagram::publishing_limit(p).ok());
+        Ok(text_json(&json!({
+            "app_set_up": a.has_app(),
+            "connected": a.connected(),
+            "username": page.map(|p| p.username.clone()),
+            "page": page.map(|p| p.page_name.clone()),
+            "accounts": a.pages.iter().map(|p| format!("@{} ({})", p.username, p.page_name)).collect::<Vec<_>>(),
+            "posts_last_24h": quota.map(|(u, t)| json!({ "used": u, "limit": t })),
+            "redirect_uri": crate::instagram::REDIRECT_URI,
+            "hint": if a.connected() { "Ready to post. Ask the user before instagram_post." } else { "Not connected: the user connects in RustCut (File → 📸 Post to Instagram…). It needs an Instagram Creator/Business account linked to a Facebook Page and their own Meta app." },
+        })))
+    }
+
+    fn instagram_reel(&mut self, a: &Value, progress: Option<Value>) -> Result<Vec<Value>> {
+        use crate::instagram::{self as ig, ReelCut};
+        let source = PathBuf::from(req_str(a, "source")?);
+        if !source.is_file() {
+            bail!("no such video: {}", source.display());
+        }
+        let start = opt_f64(a, "start")?.unwrap_or(0.0);
+        let defaults = ReelCut::default();
+        let cut = ReelCut {
+            output: opt_str(a, "output")?.map(PathBuf::from).unwrap_or_else(|| ig::default_output(&source, start)),
+            source,
+            start,
+            length: opt_f64(a, "duration")?.unwrap_or(20.0),
+            title: opt_str(a, "title")?.unwrap_or("").to_string(),
+            subtitle: opt_str(a, "subtitle")?.unwrap_or("").to_string(),
+            footer: opt_str(a, "footer")?.map(str::to_string).unwrap_or(defaults.footer),
+            accent: opt_str(a, "accent")?.map(str::to_string).unwrap_or(defaults.accent),
+        };
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let mut notify = progress_notifier(&mut self.out, progress);
+        ig::make_reel(&cut, &cancel, &mut |p| notify(p, "Rendering the Reel…"))?;
+        let facts = ig::video_facts(&cut.output)?;
+        let (problems, advice) = ig::validate(&ig::Details { caption: "x #a".into(), ..Default::default() }, Some(&facts));
+        Ok(text_json(&json!({
+            "output": cut.output,
+            "width": facts.width, "height": facts.height, "duration": round3(facts.duration), "bytes": facts.bytes,
+            "problems": problems,
+            "advice": advice,
+            "hint": "Look at a frame (ffmpeg -ss 3 -i <output> -frames:v 1 …) before offering to post it.",
+        })))
+    }
+
+    fn instagram_post(&mut self, a: &Value, progress: Option<Value>) -> Result<Vec<Value>> {
+        use crate::instagram::{self as ig, Details};
+        let video = PathBuf::from(req_str(a, "video")?);
+        let d = Details {
+            caption: opt_str(a, "caption")?.unwrap_or("").to_string(),
+            collaborators: match &a["collaborators"] {
+                Value::Array(v) => v.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(","),
+                Value::String(s) => s.clone(),
+                _ => String::new(),
+            },
+            cover_secs: opt_f64(a, "cover_time")?.unwrap_or(0.0),
+            ai_generated: opt_bool(a, "ai_generated")?.unwrap_or(true),
+        };
+        let facts = ig::video_facts(&video)?;
+        let (problems, advice) = ig::validate(&d, Some(&facts));
+        let account = ig::load();
+        let who = account.page().map(|p| format!("@{}", p.username));
+        if opt_bool(a, "dry_run")?.unwrap_or(false) || !problems.is_empty() {
+            return Ok(text_json(&json!({
+                "would_post_to": who,
+                "video": { "width": facts.width, "height": facts.height, "duration": round3(facts.duration), "bytes": facts.bytes },
+                "caption": d.caption, "collaborators": ig::collaborator_list(&d.collaborators),
+                "problems": problems, "advice": advice,
+                "posted": false,
+            })));
+        }
+        if opt_bool(a, "confirm")? != Some(true) {
+            bail!("posting is public: show the user the video, caption and account, get their yes, then call again with confirm=true");
+        }
+        if who.is_none() {
+            bail!("Instagram isn't connected: the user connects in RustCut (File → 📸 Post to Instagram…)");
+        }
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let mut notify = progress_notifier(&mut self.out, progress);
+        let p = ig::publish(&video, &d, &cancel, &mut notify)?.ok_or_else(|| anyhow!("cancelled; nothing was posted"))?;
+        Ok(text_json(&json!({ "posted": true, "media_id": p.media_id, "permalink": p.permalink, "account": format!("@{}", p.username), "advice": advice })))
     }
 
     fn pick_frames(&mut self, a: &Value, progress: Option<Value>) -> Result<Vec<Value>> {
@@ -3597,6 +3686,26 @@ fn tool_definitions() -> Vec<Value> {
             "headline": string("A headline to keep first"),
             "brand": boolean("Use the brand kit's name and handle (default true)"),
         }), &[], json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })),
+        tool("instagram_status", "Instagram status", "Whether RustCut is connected to an Instagram Professional account (via the user's Meta app), which account posts go to, and how many of the 24-hour API posts are used. FREE, read-only.", json!({}), &[], json!({ "readOnlyHint": true, "openWorldHint": true })),
+        tool("instagram_reel", "Make an Instagram Reel cut", "Cuts a span of a finished video into a 1080×1920 Reel (blurred fill behind a landscape video, optional title/subtitle above and footer below, 0.3 s fade in, 0.5 s fade out, H.264/AAC 48 kHz, faststart) and checks it against Instagram's limits. FREE, local FFmpeg; posts nothing.", json!({
+            "source": string("The finished video (e.g. the music video or lyric video export)"),
+            "start": num("Start time in the source, seconds (default 0)"),
+            "duration": num("Length in seconds, 3–180 (default 20; 15–30 s hooks work best)"),
+            "output": string("Output .mp4 (default: '<source> - instagram reel m-ss.mp4' next to the source)"),
+            "title": string("Big line above the video (e.g. the song title)"),
+            "subtitle": string("Smaller accent line (e.g. 'AIDAN B. feat. AISHYLA')"),
+            "footer": string("Line below the video (default 'Full video: link in bio'; '' = none)"),
+            "accent": string("Subtitle colour #RRGGBB (default #E0284F)"),
+        }), &["source"], json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })),
+        tool("instagram_post", "Post a Reel to Instagram", "PUBLIC: uploads a video and publishes it as a Reel on the connected Instagram account. Always ask the user first (show the video, caption and account) and pass confirm=true only after their yes; dry_run=true only checks the video and caption against Instagram's limits (MP4/MOV, 3 s–15 min, ≤300 MB, ≤1920 px wide, 23–60 fps; caption ≤2200 characters, ≤30 hashtags, ≤20 @mentions; ≤3 collaborators). Links in captions aren't clickable: say 'link in bio'. Free (no AI cost).", json!({
+            "video": string("The .mp4/.mov to post (9:16 recommended; see instagram_reel)"),
+            "caption": string("Caption with hashtags"),
+            "collaborators": { "type": "array", "items": { "type": "string" }, "description": "Up to 3 usernames to invite as collaborators" },
+            "cover_time": num("Cover frame, seconds into the video (default 0)"),
+            "ai_generated": boolean("Label the Reel as made with AI (default true)"),
+            "dry_run": boolean("Only check; post nothing"),
+            "confirm": boolean("Must be true to post: set only after the user said yes"),
+        }), &["video"], json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })),
         tool("pick_frames", "Pick thumbnail frames", "Scores frames of the finished edit (the middle of each main-track clip) as thumbnail backgrounds with a vision model: clear face, expression, sharpness, room for a headline. engine=local uses an installed Ollama vision model (FREE; e.g. qwen3-vl:8b); engine=cloud the OpenRouter vision model (≈ 1¢). Returns the best times with scores and reasons.", json!({
             "count": int("How many to return (default 3)"),
             "engine": { "type": "string", "enum": ["local", "cloud"], "description": "Default: RustCut's setting (local)" },
@@ -3801,7 +3910,7 @@ fn tool_definitions() -> Vec<Value> {
             "end": num("Timeline time the shot ends (required when the audio runs on for more than 15 s, e.g. the whole song)"),
             "seconds": num("…or the shot's length from `start`"),
             "method": { "type": "string", "enum": ["animate_sync", "performance"] },
-            "video_model": string("Image-to-video model for animate_sync (default alibaba/wan-3.0; also minimax/hailuo-3-max, kwaivgi/kling-v3.0-std)"),
+            "video_model": string("Image-to-video model for animate_sync (default alibaba/wan-3.0; also minimax/hailuo-3-max, kwaivgi/kling-v3.0-std, google/gemini-omni-1.2-flash, google/gemini-omni-1.1-flash, x-ai/grok-imagine-video-1.5-lite, x-ai/grok-imagine-video-1.5, bytedance/seedance-2.0-mini, bytedance/seedance-2.0-fast, bytedance/seedance-2.0)"),
             "direction": string("Acting and gestures, added to the steady-face template, e.g. 'her hand rests on her chest on the last line'"),
             "quality": { "type": "string", "enum": ["standard", "high"] },
             "performance_model": { "type": "string", "enum": ["fast", "best"] },
@@ -4011,9 +4120,19 @@ mod tests {
         assert!(s.handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let r = call(&mut s, 3, "tools/list", json!({}));
         let tools = r["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 83);
+        assert_eq!(tools.len(), 86);
         assert!(tools.iter().all(|t| t["inputSchema"]["type"] == "object"));
         assert_eq!(call(&mut s, 4, "ping", json!({}))["result"], json!({}));
+    }
+
+    #[test]
+    fn instagram_tools_check_inputs() {
+        let mut s = Server::new(Vec::new());
+        let (err, out) = tool_call(&mut s, "instagram_reel", json!({ "source": "C:/nope/missing.mp4" }));
+        assert!(err && out.contains("no such video"), "{out}");
+        let (err, _) = tool_call(&mut s, "instagram_post", json!({ "video": "C:/nope/missing.mp4", "caption": "x", "confirm": true }));
+        assert!(err);
+        assert!(!COPILOT_TOOLS.contains(&"instagram_post"));
     }
 
     /// Manual, renders for real with HyperFrames (needs Node.js, 1 GB free disk):
