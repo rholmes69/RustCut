@@ -839,11 +839,16 @@ fn step_generate(ui: &mut egui::Ui, app: &mut EditorApp) {
             ui.horizontal(|ui| {
                 ui.label("Video model");
                 let current = if s.video_model.is_empty() { st::DEFAULT_VIDEO_MODEL.to_string() } else { s.video_model.clone() };
-                egui::ComboBox::from_id_salt("ls-video-model").width(320.0).selected_text(st::animate_model(&current).1).show_ui(ui, |ui| {
-                    for (id, label, usd, _, _) in st::ANIMATE_MODELS {
-                        if ui.selectable_label(current == *id, format!("{label}  (≈ ${usd:.2}/s)")).clicked() {
+                egui::ComboBox::from_id_salt("ls-video-model").width(420.0).selected_text(st::animate_model_label(&current)).show_ui(ui, |ui| {
+                    for (id, _, _, _, _) in st::ANIMATE_MODELS {
+                        if ui.selectable_label(current == *id, st::animate_model_label(id)).clicked() {
                             s.video_model = id.to_string();
                         }
+                    }
+                    ui.separator();
+                    for (_, label, usd, why) in st::UNAVAILABLE_MODELS {
+                        ui.add_enabled(false, egui::SelectableLabel::new(false, format!("{label}  ·  ${usd:.2}/s  (can't start from a still)")))
+                            .on_disabled_hover_text(*why);
                     }
                 });
             });

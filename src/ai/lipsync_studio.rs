@@ -29,12 +29,37 @@ pub const ANIMATE_LIPSYNC_MODEL: &str = "lipsync-2-pro";
 /// still-looking settle.
 pub const ANIMATE_LEAD_IN: f64 = 1.0;
 
-/// (id, label, approximate USD per generated second, min seconds, max seconds).
+/// (id, label, approximate USD per generated second at 720p, min seconds, max seconds).
+/// Prices are OpenRouter's list prices (5 s at 720p ÷ 5), checked 2026-12-28.
 pub const ANIMATE_MODELS: &[(&str, &str, f64, u32, u32)] = &[
-    ("alibaba/wan-3.0", "Wan 3.0 (most singing, steady face)", 0.06, 4, 15),
+    ("alibaba/wan-3.0", "Wan 3.0 (most singing, steady face)", 0.10, 4, 15),
     ("minimax/hailuo-3-max", "Hailuo 3 Max (steadiest face, least movement)", 0.08, 6, 10),
     ("kwaivgi/kling-v3.0-std", "Kling v3.0 Std", 0.085, 5, 15),
+    ("google/gemini-omni-1.2-flash", "Gemini Omni 1.2 Flash", 0.07, 3, 15),
+    ("google/gemini-omni-1.1-flash", "Gemini Omni 1.1 Flash", 0.07, 3, 10),
+    ("x-ai/grok-imagine-video-1.5-lite", "Grok Imagine 1.5 Lite (cheapest)", 0.03, 1, 15),
+    ("x-ai/grok-imagine-video-1.5", "Grok Imagine 1.5", 0.14, 1, 15),
+    ("bytedance/seedance-2.0-mini", "Seedance 2.0 Mini", 0.076, 4, 15),
+    ("bytedance/seedance-2.0-fast", "Seedance 2.0 Fast", 0.12, 4, 15),
+    ("bytedance/seedance-2.0", "Seedance 2.0", 0.152, 4, 15),
 ];
+
+/// Models people ask for that can't animate a still here: (id, label, USD/s, why).
+pub const UNAVAILABLE_MODELS: &[(&str, &str, f64, &str)] = &[(
+    "meta/muse-video-2",
+    "Muse Video 2",
+    0.08,
+    "OpenRouter can't start Muse from a picture (text only), so it would invent a new person instead of animating your still.",
+)];
+
+/// Models that only make 16:9 and 9:16 video.
+const WIDE_OR_TALL_ONLY: &[&str] = &["google/gemini-omni-1.2-flash", "google/gemini-omni-1.1-flash"];
+
+/// The dropdown text for a model: its name, the price per second and for 5 s.
+pub fn animate_model_label(id: &str) -> String {
+    let (_, label, usd, _, _) = animate_model(id);
+    format!("{label}  ·  ${usd:.2}/s  (≈ ${:.2} per 5 s)", usd * 5.0)
+}
 
 /// The motion prompt that kept the mouth clean for lipsync-2 on Bond Money v2: a soft,
 /// barely open mouth (the lip-sync model draws the singing), no tears, the face toward the
@@ -84,7 +109,7 @@ impl Method {
         match self {
             Method::FixMouth => "Keeps the footage and re-draws only the mouth (Sync lipsync-2). Cheapest; best for dialogue or a shot you already like.",
             Method::Performance => "Re-generates the shot from a still with Seedance 2.0, driven by the song and lyrics. The most emotion, but it refuses photo-real likenesses.",
-            Method::AnimateSync => "Animates the still with a steady face (Wan, Hailuo or Kling), then lipsync-2-pro sings it. Works on likenesses Seedance refuses and on long spans.",
+            Method::AnimateSync => "Animates the still with a steady face (Wan, Hailuo, Kling, Gemini Omni, Grok Imagine or Seedance), then lipsync-2-pro sings it. Works on likenesses Seedance refuses and on long spans.",
         }
     }
 
@@ -248,6 +273,10 @@ pub fn estimate(project: &Project, req: &Request) -> Result<Estimate> {
             est.parts.push((format!("{ANIMATE_LIPSYNC_MODEL} for {:.1} s", e - s), (e - s) * lipsync::usd_per_second(ANIMATE_LIPSYNC_MODEL)));
             if e - s + ANIMATE_LEAD_IN > max as f64 {
                 est.warnings.push(format!("The span is longer than {max} s of video; the last {:.1} s will hold on the final frame. Trim it or split the scene.", e - s + ANIMATE_LEAD_IN - max as f64));
+            }
+            let aspect = project.aspect.short_label();
+            if WIDE_OR_TALL_ONLY.contains(&req.video_model.as_str()) && aspect != "16:9" && aspect != "9:16" {
+                est.warnings.push(format!("{label} only makes 16:9 or 9:16 video; this project is {aspect}. Pick another model."));
             }
             (est.start, est.end) = (s, e);
         }
@@ -491,6 +520,26 @@ mod tests {
     }
 
     #[test]
+    fn new_models_are_listed_with_prices() {
+        for id in ["google/gemini-omni-1.2-flash", "x-ai/grok-imagine-video-1.5-lite", "x-ai/grok-imagine-video-1.5", "bytedance/seedance-2.0"] {
+            assert_eq!(animate_model(id).0, id, "{id} is in the list");
+        }
+        assert_eq!(animate_model_label("x-ai/grok-imagine-video-1.5-lite"), "Grok Imagine 1.5 Lite (cheapest)  ·  $0.03/s  (≈ $0.15 per 5 s)");
+        assert!(!ANIMATE_MODELS.iter().any(|m| m.0 == "meta/muse-video-2"), "Muse can't start from a still");
+        assert!(UNAVAILABLE_MODELS.iter().any(|m| m.0 == "meta/muse-video-2"));
+        assert_eq!(animate_seconds("x-ai/grok-imagine-video-1.5-lite", 2.0), 4);
+        assert_eq!(animate_seconds("google/gemini-omni-1.1-flash", 20.0), 10);
+        // Omni warns on a square project.
+        let (mut p, v, a) = project(true, 6.0, AudioRole::Music);
+        p.aspect = crate::model::Aspect::Square;
+        let mut req = Request::new(v, a, Method::AnimateSync);
+        req.video_model = "google/gemini-omni-1.2-flash".into();
+        assert!(estimate(&p, &req).unwrap().warnings.iter().any(|w| w.contains("16:9 or 9:16")));
+        req.video_model = "x-ai/grok-imagine-video-1.5".into();
+        assert!(!estimate(&p, &req).unwrap().warnings.iter().any(|w| w.contains("16:9 or 9:16")));
+    }
+
+    #[test]
     fn estimates_sum_their_parts() {
         let (p, v, a) = project(true, 10.0, AudioRole::Music);
         let req = Request::new(v, a, Method::AnimateSync);
@@ -498,8 +547,8 @@ mod tests {
         assert_eq!(est.parts.len(), 2);
         assert!((est.usd - est.parts.iter().map(|x| x.1).sum::<f64>()).abs() < 1e-9);
         assert!((est.end - est.start - 10.0).abs() < 1e-6);
-        // 12 s of Wan ($0.72) + 10 s of lipsync-2-pro ($0.83).
-        assert!((est.usd - (12.0 * 0.06 + 10.0 * 0.0834)).abs() < 1e-6, "{}", est.usd);
+        // 12 s of Wan ($1.20) + 10 s of lipsync-2-pro ($0.83).
+        assert!((est.usd - (12.0 * 0.10 + 10.0 * 0.0834)).abs() < 1e-6, "{}", est.usd);
         let (p, v, a) = project(false, 6.0, AudioRole::Voice);
         let mut req = Request::new(v, a, Method::FixMouth);
         req.lipsync_model = "lipsync-2-pro".into();
