@@ -1,0 +1,15 @@
+      :root {
+        --ground: #0b121d;
+        --bg: radial-gradient(ellipse 70% 65% at 42% 48%, #1a2a40 0%, #0f1a2a 45%, #04060b 100%);
+        --dots: radial-gradient(circle, rgba(245, 166, 91, 0.32) 1.3px, transparent 1.8px);
+        --topglow: linear-gradient(180deg, rgba(245, 166, 91, 0.16) 0%, rgba(245, 166, 91, 0) 9%);
+        --ink: #f3e6d0;
+        --soft: #b8ad9c;
+        --accent: #f5a65b;
+        --red: #ff6a4d;
+        --glass: linear-gradient(180deg, #1b2534 0%, #111a27 100%);
+        --glass-hi: linear-gradient(180deg, #2a2a2c 0%, #1a1d24 100%);
+        --edge: rgba(243, 230, 208, 0.42);
+        --glow: 0 16px 34px rgba(0, 0, 0, 0.6);
+        --card-edge: rgba(243, 230, 208, 0.42);
+      }

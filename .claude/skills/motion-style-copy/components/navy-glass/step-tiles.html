@@ -1,0 +1,108 @@
+<template>
+  <style>
+    /* v4 step row (absolute 14.4–46.0 s; local = absolute − 14.4).
+       Six glass tiles along the top, right of her square (which sits at 40–380 until 16.9).
+       Style reference: numbered tiles fly in and settle into a row; the step being explained
+       flips (3D, Y axis) from its number to its name and lights up. */
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    .tile {
+      position: absolute;
+      top: 26px;
+      width: 200px;
+      height: 76px;
+    }
+    .flip {
+      position: absolute;
+      inset: 0;
+      border-radius: 14px;
+      background: var(--glass);
+      border: 2px solid rgba(74, 179, 240, 0.55);
+      box-shadow: 0 10px 22px rgba(0, 0, 0, 0.5);
+    }
+    .num,
+    .name {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Montserrat", sans-serif;
+      font-weight: 600;
+      color: #ffffff;
+      white-space: nowrap;
+    }
+    .num {
+      font-size: 36px;
+    }
+    .name {
+      font-size: 30px;
+      opacity: 0;
+    }
+    #t1 { left: 430px; }
+    #t2 { left: 644px; }
+    #t3 { left: 858px; }
+    #t4 { left: 1072px; }
+    #t5 { left: 1286px; }
+    #t6 { left: 1500px; }
+  </style>
+  <div id="root" data-composition-id="steps" data-width="1920" data-height="1080">
+    <div id="rail" class="clip" data-start="0" data-duration="31.6">
+      <div id="t1" class="tile"><div id="f1" class="flip"><div class="num">1</div><div id="n1" class="name">Chunk</div></div></div>
+      <div id="t2" class="tile"><div id="f2" class="flip"><div class="num">2</div><div id="n2" class="name">Embed</div></div></div>
+      <div id="t3" class="tile"><div id="f3" class="flip"><div class="num">3</div><div id="n3" class="name">Store</div></div></div>
+      <div id="t4" class="tile"><div id="f4" class="flip"><div class="num">4</div><div id="n4" class="name">Retrieve</div></div></div>
+      <div id="t5" class="tile"><div id="f5" class="flip"><div class="num">5</div><div id="n5" class="name">Augment</div></div></div>
+      <div id="t6" class="tile"><div id="f6" class="flip"><div class="num">6</div><div id="n6" class="name">Generate</div></div></div>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const L = (t) => t - 14.4;
+
+    // Fly-in (14.5): each tile drops in from above, a little off its slot, and settles, 0.08 s apart (reference: the 1–9 grid).
+    const scatter = [
+      [-140, -90],
+      [90, -130],
+      [-60, -70],
+      [150, -120],
+      [-110, -80],
+      [120, -140],
+    ];
+    scatter.forEach(([dx, dy], i) => {
+      tl.fromTo("#t" + (i + 1), { x: dx, y: dy, opacity: 0, scale: 0.85 }, { x: 0, y: 0, opacity: 1, scale: 1, duration: 0.5, ease: "power3.out" }, 0.1 + i * 0.08);
+    });
+
+    // Each step flips from its number to its name on the narration word, and lights up.
+    const ACTIVE = { background: "linear-gradient(180deg, #27507a 0%, #12304f 100%)", borderColor: "rgba(74, 179, 240, 1)", boxShadow: "0 0 30px rgba(74, 179, 240, 0.55), 0 10px 22px rgba(0, 0, 0, 0.5)" };
+    const DONE = { background: "linear-gradient(180deg, #1d3a57 0%, #0c2239 100%)", borderColor: "rgba(74, 179, 240, 0.35)", boxShadow: "0 10px 22px rgba(0, 0, 0, 0.5)" };
+    const stepAt = [15.55, 20.5, 24.25, 31.15, 37.25, 40.65]; // cut, embedding, filed, pulls, prompt, answers
+    stepAt.forEach((t, i) => {
+      const k = i + 1;
+      const s = L(t);
+      if (k > 1) {
+        // the previous step settles back to "done", name kept
+        tl.to("#f" + (k - 1), { ...DONE, duration: 0.3 }, s);
+        tl.to("#t" + (k - 1), { scale: 1, opacity: 0.75, duration: 0.3 }, s);
+      }
+      tl.to("#t" + k, { scale: 1.08, duration: 0.25, ease: "power2.out" }, s);
+      tl.to("#f" + k, { rotationY: 90, transformPerspective: 700, duration: 0.18, ease: "power2.in" }, s);
+      tl.set("#f" + k + " .num", { opacity: 0 }, s + 0.18);
+      tl.set("#n" + k, { opacity: 1 }, s + 0.18);
+      tl.fromTo("#f" + k, { rotationY: -90 }, { rotationY: 0, transformPerspective: 700, duration: 0.24, ease: "power2.out", immediateRender: false }, s + 0.18);
+      tl.to("#f" + k, { ...ACTIVE, duration: 0.25 }, s + 0.18);
+    });
+
+    // "where it found that" is the last line of the answer: the row lifts away before the close (45.3).
+    tl.to("#f6", { ...DONE, duration: 0.3 }, L(44.9));
+    tl.to("#t6", { scale: 1, opacity: 0.75, duration: 0.3 }, L(44.9));
+    [1, 2, 3, 4, 5, 6].forEach((k, i) => {
+      tl.to("#t" + k, { y: -140, opacity: 0, duration: 0.35, ease: "power2.in" }, L(45.25) + i * 0.04);
+    });
+    window.__timelines["steps"] = tl;
+  </script>
+</template>

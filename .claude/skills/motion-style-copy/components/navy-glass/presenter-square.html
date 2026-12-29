@@ -1,0 +1,82 @@
+<template>
+  <style>
+    /* v4 (v3 layout): her square moves to the empty part of each scene. Absolute 7.0–46.7 s; local = absolute − 7.0.
+       Spots (from the full-size layout):
+         7.0–16.9  top-left      (40, 40)  340 px   policy page sits right, AI block below
+         17.4–38.7 bottom-left   (40, 840) 220 px   card grid, cabinet, retrieval fill the rest
+         39.2–45.8 left middle   (20, 370) 340 px   clipboard and chat start at x 380+ */
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    .face {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1920px;
+      height: 1080px;
+      object-fit: cover;
+      transform-origin: 0 0;
+    }
+    #pip-box {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 340px;
+      height: 340px;
+      border-radius: 20px;
+      overflow: hidden;
+      transform-origin: 0 0;
+      box-shadow: 0 0 0 3px #4ab3f0, 0 0 30px rgba(74, 179, 240, 0.45), 0 14px 30px rgba(0, 0, 0, 0.55);
+    }
+    /* presenter-still crop (50, 20, 860) at 340 / 860 */
+    #pip-img {
+      position: absolute;
+      left: -19.77px;
+      top: -7.91px;
+      width: 759.07px;
+      height: 426.98px;
+    }
+    #backdrop {
+      position: absolute;
+      inset: 0;
+      background: var(--ground);
+    }
+  </style>
+  <div id="root" data-composition-id="pip" data-width="1920" data-height="1080" data-layout-allow-overlap>
+    <img id="f-open" class="face clip" src="assets/talk-open-last.jpg" data-start="0" data-duration="1.1" />
+    <div id="pip-box" class="clip" data-start="0.6" data-duration="38.4"><img id="pip-img" src="assets/presenter-still.jpg" alt="" /></div>
+    <div id="backdrop" class="clip" data-start="38.85" data-duration="0.85"></div>
+    <img id="f-close" class="face clip" src="assets/talk-close-first.jpg" data-start="38.5" data-duration="1.2" />
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    const L = (t) => t - 7.0;
+    const RADIUS = 20;
+    // Map an image's square crop (rx, ry, size R) onto a square of size S at (SX, SY).
+    const crop = (rx, ry, R, SX, SY, S) => {
+      const s = S / R;
+      return { x: SX - rx * s, y: SY - ry * s, scale: s, clipPath: `inset(${ry}px ${1920 - rx - R}px ${1080 - ry - R}px ${rx}px round ${RADIUS / s}px)` };
+    };
+    const FULL = { x: 0, y: 0, scale: 1, clipPath: "inset(0px 0px 0px 0px round 0px)" };
+
+    // 7.0: her last opening frame shrinks into the top-left square, then dissolves to the calm still.
+    tl.fromTo("#f-open", FULL, { ...crop(404, 40, 800, 40, 40, 340), duration: 0.7, ease: "power3.inOut" }, 0);
+    tl.set("#pip-box", { x: 40, y: 40, scale: 1, opacity: 0 }, 0);
+    tl.to("#pip-box", { opacity: 1, duration: 0.35, ease: "power1.inOut" }, 0.65);
+    // 16.9: out of the way of the card grid → small, bottom-left.
+    tl.to("#pip-box", { x: 40, y: 840, scale: 220 / 340, duration: 0.5, ease: "sine.inOut" }, L(16.9));
+    // 38.7: once the question is on the clipboard → back to full size, left middle.
+    tl.to("#pip-box", { x: 20, y: 370, scale: 1, duration: 0.5, ease: "sine.inOut" }, L(38.7));
+    // 45.5: dissolve to the closing shot's first frame in the same square, then grow back to full frame.
+    tl.set("#f-close", { ...crop(140, 20, 860, 20, 370, 340), opacity: 0 }, L(45.5));
+    tl.to("#f-close", { opacity: 1, duration: 0.3, ease: "power1.inOut" }, L(45.5));
+    tl.to("#pip-box", { opacity: 0, duration: 0.1 }, L(45.8));
+    tl.fromTo("#backdrop", { opacity: 0 }, { opacity: 1, duration: 0.2, ease: "power1.out" }, L(45.85));
+    tl.to("#f-close", { ...FULL, duration: 0.6, ease: "power3.inOut" }, L(45.9));
+    tl.to(["#f-close", "#backdrop"], { opacity: 0, duration: 0.2, ease: "power1.in" }, L(46.5));
+    window.__timelines["pip"] = tl;
+  </script>
+</template>
