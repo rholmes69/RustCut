@@ -278,6 +278,10 @@ pub fn show(ctx: &Context, app: &mut EditorApp) {
                         crate::ui::lipsync_studio::open_new(app);
                         ui.close_menu();
                     }
+                    if ui.button("🕺 Motion control (Kling)…").on_hover_text("Make a character do the moves in a video: a dance, a walk, a gesture (fal.ai, paid per second)").clicked() {
+                        crate::ui::motion_control::open_new(app);
+                        ui.close_menu();
+                    }
                     if ui.button("🗣 HeyGen lip-sync…").on_hover_text("For the selected shot: HeyGen Avatar IV / Avatar 6 make its face sing the song under it").clicked() {
                         crate::ui::heygen::open_selected(app, ctx);
                         ui.close_menu();

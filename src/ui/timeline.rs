@@ -45,6 +45,7 @@ enum ClipMenu {
     Beats,
     LipSync,
     LipSyncStudio,
+    MotionControl,
     HeyGen,
     Reshoot,
     Accessory,
@@ -736,6 +737,14 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
                             ui.close_menu();
                         }
                         if ui
+                            .button("🕺  Motion control (Kling)…")
+                            .on_hover_text("Make a character do the moves in this clip (a dance, a walk), or put a still's character into a dance video")
+                            .clicked()
+                        {
+                            pick(ClipMenu::MotionControl);
+                            ui.close_menu();
+                        }
+                        if ui
                             .button("🗣  HeyGen lip-sync…")
                             .on_hover_text("HeyGen Avatar IV / Avatar 6: the shot's face sings the song under it; the result goes back over the shot")
                             .clicked()
@@ -881,6 +890,7 @@ fn lanes(ui: &mut Ui, app: &mut EditorApp) {
             }
             ClipMenu::LipSync => crate::ui::voice::open_lipsync(app, id),
             ClipMenu::LipSyncStudio => crate::ui::lipsync_studio::open_for(app, id),
+            ClipMenu::MotionControl => crate::ui::motion_control::open_for(app, id),
             ClipMenu::HeyGen => crate::ui::heygen::open(app, &ctx, id),
             ClipMenu::Reshoot => crate::ui::reshoot::open(app, id),
             ClipMenu::Accessory => crate::ui::reshoot::open_accessory(app, id),

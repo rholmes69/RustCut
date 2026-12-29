@@ -191,6 +191,7 @@ impl<W: Write> Server<W> {
             "lipsync_check" => self.lipsync_check(a),
             "performance_shot" => self.performance_shot(a, progress),
             "reference_shot" => self.reference_shot(a, progress),
+            "motion_control" => self.motion_control(a, progress),
             "reshoot_clip" => self.reshoot_clip(a, progress),
             "set_price" => self.set_price(a),
             "generate_thumbnail" => self.generate_thumbnail(a, progress),
@@ -2810,6 +2811,81 @@ impl<W: Write> Server<W> {
         Ok(text_json(&json!({ "media_id": id, "path": path.display().to_string(), "estimated_usd": summary["estimated_usd"], "hint": "Added to the media library: add_clip or replace_media to use it." })))
     }
 
+    fn motion_control(&mut self, a: &Value, progress: Option<Value>) -> Result<Vec<Value>> {
+        use crate::ai::motion_control::{self as mc, Orientation, Request};
+        let dir = crate::ai::video_gen::output_dir(self.path.as_deref()).join("motion control");
+        // The character: a picture file, or the frame on the timeline at `character_time`.
+        let character = match (opt_str(a, "character")?, opt_f64(a, "character_time")?) {
+            (Some(p), _) => PathBuf::from(p),
+            (None, Some(t)) => {
+                let png = crate::export::render_frame_png(&self.project, t, 1080)?;
+                std::fs::create_dir_all(&dir)?;
+                let p = dir.join(format!("character-frame-{:.2}s.png", t));
+                std::fs::write(&p, png)?;
+                p
+            }
+            (None, None) => bail!("give `character` (a picture) or `character_time` (a timeline time to take the frame from)"),
+        };
+        // The motion: a video file, or a clip on the timeline (its span of its file).
+        let (motion, span) = match (opt_str(a, "motion")?, a.get("motion_clip_id").filter(|v| !v.is_null())) {
+            (Some(p), _) => (PathBuf::from(p), None),
+            (None, Some(_)) => {
+                let id = req_id(a, "motion_clip_id")?;
+                let c = self.project.clip(id).cloned().ok_or_else(|| anyhow!("no clip {id}"))?;
+                let m = c.media_id().and_then(|m| self.project.media(m)).cloned().ok_or_else(|| anyhow!("clip {id} has no video"))?;
+                (m.path.clone(), Some((c.source_in, c.source_in + c.duration * c.speed)))
+            }
+            (None, None) => bail!("give `motion` (a video of someone moving) or `motion_clip_id`"),
+        };
+        let orientation = match opt_str(a, "orientation")? {
+            Some(o) => Orientation::parse(o).ok_or_else(|| anyhow!("orientation must be \"video\" or \"image\""))?,
+            None => Orientation::Video,
+        };
+        let video = ffmpeg::probe(&motion).ok();
+        let (default_start, default_end) = span.unwrap_or((0.0, video.as_ref().map_or(5.0, |v| v.duration.min(orientation.max_seconds()))));
+        let mut req = Request::new(character, motion, opt_f64(a, "start")?.unwrap_or(default_start), opt_f64(a, "end")?.unwrap_or(default_end));
+        req.model = mc::model_id(opt_str(a, "model")?.unwrap_or("")).into();
+        req.orientation = orientation;
+        req.prompt = opt_str(a, "prompt")?.unwrap_or("").to_string();
+        req.keep_sound = opt_bool(a, "keep_sound")?.unwrap_or(false);
+        let (errors, warnings) = req.check(mc::image_size(&req.character).ok(), video.as_ref());
+        let summary = json!({
+            "model": req.model, "model_label": mc::model_label(&req.model), "orientation": req.orientation.api(),
+            "character": req.character.display().to_string(), "motion": req.motion.display().to_string(),
+            "start": req.start, "end": req.end, "seconds": (req.seconds() * 100.0).round() / 100.0,
+            "estimated_usd": (req.estimate() * 100.0).round() / 100.0,
+            "warnings": warnings, "errors": errors,
+        });
+        if opt_bool(a, "dry_run")?.unwrap_or(false) {
+            return Ok(text_json(&summary));
+        }
+        if !errors.is_empty() {
+            bail!("{}", errors.join("; "));
+        }
+        let key = crate::ai::openrouter::AiSettings::load().fal_key().ok_or_else(|| anyhow!(crate::ai::lipsync::NO_KEY))?;
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let path = {
+            let mut notify = progress_notifier(&mut self.out, progress);
+            req.generate(&key, &dir, &cancel, &mut |p, s| notify(p, s))?.ok_or_else(|| anyhow!("cancelled"))?
+        };
+        let info = ffmpeg::probe(&path)?;
+        let gen = crate::ai::video_gen::Generated { path: path.clone(), info, cost: Some(req.estimate()), job_id: String::new() };
+        let (media, clip) = match (a.get("replace_clip_id").filter(|v| !v.is_null()), opt_f64(a, "at")?) {
+            (Some(_), _) => {
+                let target = req_id(a, "replace_clip_id")?;
+                let old = self.project.clip(target).cloned().ok_or_else(|| anyhow!("no clip {target}"))?;
+                let (media, _) = crate::ai::video_gen::place_generated(&mut self.project, &gen, crate::ai::video_gen::Placement::Library);
+                self.project.replace_media(&[target], media);
+                self.project.record_version(&old, target, "motion control");
+                (media, Some(target))
+            }
+            (None, Some(t)) => crate::ai::video_gen::place_generated(&mut self.project, &gen, crate::ai::video_gen::Placement::At(t)),
+            (None, None) => crate::ai::video_gen::place_generated(&mut self.project, &gen, crate::ai::video_gen::Placement::Library),
+        };
+        Ok(text_json(&json!({ "media_id": media, "clip_id": clip, "path": path.display().to_string(), "estimated_usd": summary["estimated_usd"], "warnings": summary["warnings"],
+            "hint": if clip.is_some() { "On the timeline: render_frame to check it, then save_project." } else { "Added to the media library: add_clip or replace_media to use it." } })))
+    }
+
     fn reshoot_clip(&mut self, a: &Value, progress: Option<Value>) -> Result<Vec<Value>> {
         use crate::ai::reshoot;
         let clip = req_id(a, "clip_id")?;
@@ -3875,6 +3951,21 @@ fn tool_definitions() -> Vec<Value> {
             "resolution": { "type": "string", "enum": ["720p", "480p"], "description": "720p (default) or 480p, about 45% of the price" },
             "dry_run": boolean("Only check the tags and return the estimated cost"),
         }), &["prompt", "images"], json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })),
+        tool("motion_control", "Motion control (Kling: copy moves onto a character)", "Makes a video of a character (a picture, or the frame at `character_time` on the timeline) doing the moves in a reference video (a dance, a walk, a gesture), with Kling Motion Control on fal.ai. The prompt sets only the scene (place, light, outfit); the moves come from the video. orientation \"video\" follows the dancer's body and facing (up to 30 s, best for dances); \"image\" keeps the picture's pose and framing (up to 10 s, follows camera moves). Picture and video must be at least 340 px each way; the picture's width÷height 0.4–2.5. The result goes to the media library, at timeline time `at`, or replaces `replace_clip_id` (kept as a version). Paid per second of the span: standard (Kling 2.6) ≈ $0.07/s, pro ≈ $0.112/s, v3 ≈ $0.126/s, v3-pro ≈ $0.168/s. Use dry_run first. Use only reference videos the user filmed or has rights to.", json!({
+            "character": string("The character picture (PNG/JPG/WEBP), e.g. a character sheet's front view or a storyboard still"),
+            "character_time": num("Or: take the character from the timeline frame at this time (seconds)"),
+            "motion": string("The reference video of someone moving"),
+            "motion_clip_id": int("Or: a clip on the timeline whose footage is the reference (its span is used unless start/end are given)"),
+            "start": num("Start of the span, in seconds of the motion video file"),
+            "end": num("End of the span, in seconds of the motion video file"),
+            "orientation": { "type": "string", "enum": ["video", "image"], "description": "video (default): follow the dancer, ≤ 30 s; image: keep the picture's pose and framing, ≤ 10 s" },
+            "model": { "type": "string", "enum": ["standard", "pro", "v3", "v3-pro"], "description": "standard (Kling 2.6, default, drafts), pro (Kling 2.6 Pro, finals), v3, v3-pro (best)" },
+            "prompt": string("Scene only: where, the light, the outfit (not the moves)"),
+            "keep_sound": boolean("Keep the reference video's sound (default false)"),
+            "at": num("Place the result on the timeline at this time"),
+            "replace_clip_id": int("Swap the result into this clip (same place and length; the old media is kept as a version)"),
+            "dry_run": boolean("Only check the inputs and return the estimated cost"),
+        }), &[], json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })),
         tool("reshoot_clip", "Reshoot one clip (AI)", "Re-generates just one cut on the timeline from a prompt: draws a new still (keeping the storyboard's style and cast, and the current shot's look unless keep_look=false), animates it and swaps it in at the same place and length. Other cuts of the same storyboard shot are untouched. Description/motion default to the storyboard shot's. Use still_only=true first to review the still (≈ $0.07), then call again with still=<path> to animate (≈ $0.14+ depending on model).", json!({
             "clip_id": int("The clip to reshoot"),
             "description": string("What the new shot shows (default: the storyboard shot's description)"),
@@ -4029,7 +4120,7 @@ mod tests {
         assert!(s.handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
         let r = call(&mut s, 3, "tools/list", json!({}));
         let tools = r["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 85);
+        assert_eq!(tools.len(), 86);
         assert!(tools.iter().all(|t| t["inputSchema"]["type"] == "object"));
         assert_eq!(call(&mut s, 4, "ping", json!({}))["result"], json!({}));
     }
@@ -4071,6 +4162,28 @@ mod tests {
         assert_eq!(v["settings"]["sub"], "Bond Money", "unset fields keep their values");
         println!("{}", v["file"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn motion_control_dry_run_checks_and_prices() {
+        let mut s = Server::new(Vec::new());
+        let dir = std::env::temp_dir().join("rustcut-mc-tool");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (pic, vid) = (dir.join("her.png"), dir.join("dance.mp4"));
+        std::fs::write(&pic, b"x").unwrap();
+        std::fs::write(&vid, b"x").unwrap();
+        let (err, out) = tool_call(&mut s, "motion_control", json!({ "character": pic, "motion": vid, "start": 2, "end": 12, "model": "pro", "dry_run": true }));
+        assert!(!err, "{out}");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["estimated_usd"], 1.12);
+        assert_eq!(v["orientation"], "video");
+        assert_eq!(v["errors"], json!([]));
+        let (err, out) = tool_call(&mut s, "motion_control", json!({ "character": pic, "motion": vid, "start": 0, "end": 14, "orientation": "image", "dry_run": true }));
+        assert!(!err, "{out}");
+        assert!(out.contains("at most 10 s"), "{out}");
+        let (err, out) = tool_call(&mut s, "motion_control", json!({ "motion": vid, "dry_run": true }));
+        assert!(err && out.contains("character"), "{out}");
+        assert!(!COPILOT_TOOLS.contains(&"motion_control"), "paid: not for the Copilot");
     }
 
     #[test]
