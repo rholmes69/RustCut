@@ -218,13 +218,13 @@ fn dec(s: &str) -> String {
 }
 
 /// `key=value&…` from a request target such as `/?code=…&state=…`.
-fn query_param(target: &str, key: &str) -> Option<String> {
+pub(crate) fn query_param(target: &str, key: &str) -> Option<String> {
     let q = target.split_once('?')?.1;
     q.split('&').filter_map(|kv| kv.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| dec(v))
 }
 
 /// A random string from the PKCE alphabet (std's `RandomState` is seeded from the OS).
-fn random_token(len: usize) -> String {
+pub(crate) fn random_token(len: usize) -> String {
     use std::hash::{BuildHasher, Hasher};
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
@@ -263,11 +263,18 @@ pub fn auth_url(client_id: &str, redirect: &str, scopes: &[&str], challenge: &st
     )
 }
 
-const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>RustCut</title><body style=\"font:16px system-ui;margin:3em\"><h2>RustCut is connected to your Google account</h2><p>You can close this tab and go back to RustCut.</p>";
-const FAIL_PAGE: &str = "<!doctype html><meta charset=utf-8><title>RustCut</title><body style=\"font:16px system-ui;margin:3em\"><h2>Google sign-in didn't finish</h2><p>Go back to RustCut to see why.</p>";
+/// The page the browser shows when the sign-in comes back (`service` = "Google", "Facebook").
+fn result_page(service: &str, ok: bool) -> String {
+    let (h, p) = if ok {
+        (format!("RustCut is connected to your {service} account"), "You can close this tab and go back to RustCut.")
+    } else {
+        (format!("{service} sign-in didn't finish"), "Go back to RustCut to see why.")
+    };
+    format!("<!doctype html><meta charset=utf-8><title>RustCut</title><body style=\"font:16px system-ui;margin:3em\"><h2>{h}</h2><p>{p}</p>")
+}
 
-/// Waits for Google to send the browser back with `?code=` (or `?error=`).
-fn wait_for_code(listener: &std::net::TcpListener, state: &str, cancel: &AtomicBool) -> Result<String> {
+/// Waits for the sign-in page (`service`'s) to send the browser back with `?code=` (or `?error=`).
+pub(crate) fn wait_for_code(listener: &std::net::TcpListener, state: &str, cancel: &AtomicBool, service: &str) -> Result<String> {
     listener.set_nonblocking(true)?;
     let started = Instant::now();
     loop {
@@ -297,20 +304,21 @@ fn wait_for_code(listener: &std::net::TcpListener, state: &str, cancel: &AtomicB
         }
         let text = String::from_utf8_lossy(&req);
         let target = text.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("").to_string();
-        let reply = |stream: &mut std::net::TcpStream, page: &str| {
+        let reply = |stream: &mut std::net::TcpStream, ok: bool| {
+            let page = result_page(service, ok);
             let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
         };
         if let Some(err) = query_param(&target, "error") {
-            reply(&mut stream, FAIL_PAGE);
-            bail!(if err == "access_denied" { "sign-in was cancelled in the browser".to_string() } else { format!("Google refused the sign-in: {err}") });
+            reply(&mut stream, false);
+            bail!(if err == "access_denied" { "sign-in was cancelled in the browser".to_string() } else { format!("{service} refused the sign-in: {err}") });
         }
         match query_param(&target, "code") {
             Some(code) => {
                 if query_param(&target, "state").as_deref() != Some(state) {
-                    reply(&mut stream, FAIL_PAGE);
+                    reply(&mut stream, false);
                     bail!("the sign-in reply didn't match this request — try again");
                 }
-                reply(&mut stream, DONE_PAGE);
+                reply(&mut stream, true);
                 return Ok(code);
             }
             // Browsers also ask for /favicon.ico and the like.
@@ -331,7 +339,7 @@ pub fn sign_in(client_id: &str, client_secret: &str, scope: &'static str, open_u
     let verifier = random_token(64);
     let state = random_token(24);
     open_url(&auth_url(client_id, &redirect, &scopes, &verifier, &state));
-    let code = wait_for_code(&listener, &state, cancel)?;
+    let code = wait_for_code(&listener, &state, cancel, "Google")?;
     let resp: Value = agent()
         .post(TOKEN_URL)
         .send_form(&[

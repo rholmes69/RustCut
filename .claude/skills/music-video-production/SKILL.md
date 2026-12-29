@@ -191,6 +191,7 @@ To change a still later: edit `lyric-scenes.json`, rebuild, and add the visualiz
 - **1080p exports** of the music video and the lyric video: `export_video {output: "… (1080p).mp4", resolution: 1080, quality: "high"}`. Check disk space first.
 - Report the cost table (stills, redraws, animation, b-roll; everything else free) and the backups.
 - **Deliver:** offer a Google Drive backup (video and project zip), a YouTube upload with the details filled in, and a release plan on Google Calendar: `/music-video` step 13. Ask before each; they act on the user's real accounts.
+- **Instagram** (`/instagram`): offer 15–30 s 9:16 Reels of the hooks (music video and lyric video) with "link in bio" captions. Making them is free; each post is public, so ask before each one.
 - Optional extras to offer, quoted first: 2.39:1 cinema bars (free), a chorus lip-sync on the artist (`/lip-sync`, `/lipsync-clips`; paid).
 
 ## Gotchas

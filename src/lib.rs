@@ -24,6 +24,7 @@ pub mod multicam;
 pub mod music;
 pub mod gdrive;
 pub mod google;
+pub mod instagram;
 pub mod localtime;
 pub mod package;
 pub mod reactive;

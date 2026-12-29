@@ -39,4 +39,5 @@ pub mod reshoot;
 pub mod voice;
 pub mod topbar;
 pub mod widgets;
+pub mod instagram;
 pub mod youtube;
