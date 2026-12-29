@@ -3725,7 +3725,7 @@ fn tool_definitions() -> Vec<Value> {
             "end": num("Timeline time the shot ends (required when the audio runs on for more than 15 s, e.g. the whole song)"),
             "seconds": num("…or the shot's length from `start`"),
             "method": { "type": "string", "enum": ["animate_sync", "performance"] },
-            "video_model": string("Image-to-video model for animate_sync (default alibaba/wan-3.0; also minimax/hailuo-3-max, kwaivgi/kling-v3.0-std)"),
+            "video_model": string("Image-to-video model for animate_sync (default alibaba/wan-3.0; also minimax/hailuo-3-max, kwaivgi/kling-v3.0-std, google/gemini-omni-1.2-flash, google/gemini-omni-1.1-flash, x-ai/grok-imagine-video-1.5-lite, x-ai/grok-imagine-video-1.5, bytedance/seedance-2.0-mini, bytedance/seedance-2.0-fast, bytedance/seedance-2.0)"),
             "direction": string("Acting and gestures, added to the steady-face template, e.g. 'her hand rests on her chest on the last line'"),
             "quality": { "type": "string", "enum": ["standard", "high"] },
             "performance_model": { "type": "string", "enum": ["fast", "best"] },
