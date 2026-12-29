@@ -225,9 +225,10 @@ impl Request {
 
 /// Words that describe movement rather than the scene (fal's guide: the most common mistake).
 fn mentions_moves(prompt: &str) -> bool {
-    const MOVES: &[&str] = &["dance", "dancing", "dances", "spin", "spins", "jump", "jumps", "twirl", "steps", "moves", "choreograph"];
+    // Verbs only: "a dance studio" or "the dance floor" names a place, not a move.
+    const MOVES: &[&str] = &["dancing", "dances", "spin", "spins", "spinning", "jump", "jumps", "jumping", "twirl", "twirls", "twirling", "choreography", "choreographed"];
     let p = prompt.to_ascii_lowercase();
-    p.split(|c: char| !c.is_ascii_alphabetic()).any(|w| MOVES.iter().any(|m| w.starts_with(m)))
+    p.split(|c: char| !c.is_ascii_alphabetic()).any(|w| MOVES.contains(&w))
 }
 
 pub fn image_mime(p: &Path) -> &'static str {
@@ -321,6 +322,10 @@ mod tests {
         let (e, w) = short.check(None, Some(&info(1280, 720, 8.0, false)));
         assert!(e.is_empty(), "{e:?}");
         assert!(w.iter().any(|x| x.contains("very short")) && w.iter().any(|x| x.contains("describe the scene")) && w.iter().any(|x| x.contains("no sound")), "{w:?}");
+
+        let mut studio = Request::new(a.clone(), b.clone(), 0.0, 5.0);
+        studio.prompt = "in a bright dance studio, polished dance floor".into();
+        assert!(studio.check(None, None).1.is_empty(), "a dance studio is a place");
 
         let missing = Request::new("nope.png".into(), b, 0.0, 5.0);
         assert!(missing.check(None, None).0.iter().any(|x| x.contains("picture not found")));
