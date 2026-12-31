@@ -3,12 +3,17 @@
 
   python -I shoot_tools.py prompt   <series folder> <episode number> <scene number>
   python -I shoot_tools.py dialogue <series folder> <episode number> <scene number> [--dry-run] [--length 14]
+  python -I shoot_tools.py storyboard <episode folder> [--aspect Portrait] [--title T] [--res 480p]
 
 prompt:   writes the final video prompt (with the approved storyboard stills added as
           references) to <series>/epNN/prompts/sN.txt and prints the image list, in tag order.
 dialogue: speaks the scene's lines with each character's ElevenLabs voice (cached by voice and
           text), places them at their times on one silent track, and writes
           <series>/epNN/audio/sN-dialogue.mp3. --dry-run only counts characters and cost.
+
+storyboard: writes <episode folder>\\clips\\storyboard.json from prompts\\sN.txt and the newest clips\\sN-takeK.mp4,
+          so RustCut's right-click Reshoot shows each scene's prompts (it looks for storyboard.json
+          beside the clip). Works for any folder with that layout, e.g. a vlog hook.
 
 The ElevenLabs key is read from %APPDATA%\\RustCut\\ai.json and is never printed.
 """
@@ -132,8 +137,45 @@ def cmd_dialogue(series, ep, n, dry, length):
     print(f"dialogue track: {out} ({duration(out):.1f} s)")
 
 
+def cmd_storyboard(ep_dir, aspect, title, res):
+    import re
+    ep = Path(ep_dir)
+    shots = []
+    for pf in sorted((ep / "prompts").glob("s[0-9]*.txt"), key=lambda p: int(re.sub(r"\D", "", p.stem))):
+        n = int(re.sub(r"\D", "", pf.stem))
+        text = pf.read_text(encoding="utf-8").strip()
+        timed = [l for l in text.splitlines() if re.match(r"\d+s to \d+s:", l)]
+        takes = sorted((q for q in (ep / "clips").glob(f"s{n}-take*.mp4") if re.fullmatch(rf"s{n}-take\d+", q.stem)), key=lambda q: q.stem)
+        stills = sorted((ep / "stills").glob(f"s{n}-shot1*.*")) if (ep / "stills").is_dir() else []
+        stills = [p for p in stills if p.suffix.lower() in (".jpg", ".jpeg", ".png") and "prompt" not in p.name]
+        secs = duration(takes[-1]) if takes else 15.0
+        shots.append({"description": f"Scene {n} ({secs:.0f} s). Timed shots: " + " | ".join(timed) if timed else f"Scene {n}",
+                      "motion": text, "caption": "", "seconds": secs, "frame": str(stills[0]) if stills else None,
+                      "approved": True, "video": str(takes[-1]) if takes else None, "no_lead": False})
+    if not shots:
+        sys.exit(f"no prompts\\sN.txt in {ep}")
+    cast = []
+    cj = ep.parent / "cast.json"
+    if cj.exists():
+        for c in json.loads(cj.read_text(encoding="utf-8")).get("characters", []):
+            if c.get("name") and c.get("sheet"):
+                cast.append({"name": c["name"], "photo": str(ep.parent / c["sheet"])})
+    sb = {"brief": title, "aspect": aspect, "title": title, "style": "Photorealistic cinematic footage, shallow depth of field.",
+          "script": (ep / "script.md").read_text(encoding="utf-8") if (ep / "script.md").exists() else "", "music": "",
+          "shots": shots, "dir": str(ep / "clips"), "spent": 0.0, "cast": cast}
+    if res:
+        sb["resolution"] = res
+    out = ep / "clips" / "storyboard.json"
+    out.write_text(json.dumps(sb, indent=2), encoding="utf-8")
+    print(f"wrote {out} ({len(shots)} shots). Reopen the project; right-click a clip > Reshoot shows the prompts.")
+
+
 def main():
     a = sys.argv[1:]
+    if a and a[0] == "storyboard" and len(a) >= 2:
+        opt = lambda k, d: a[a.index(k) + 1] if k in a else d
+        cmd_storyboard(a[1], opt("--aspect", "Portrait"), opt("--title", Path(a[1]).name), opt("--res", ""))
+        return
     if len(a) < 4 or a[0] not in ("prompt", "dialogue"):
         sys.exit(__doc__)
     dry = "--dry-run" in a
