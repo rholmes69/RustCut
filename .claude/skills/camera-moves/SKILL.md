@@ -8,6 +8,7 @@ description: Pick and write cinematic camera moves for AI music-video shots, suc
 Every animated shot is **a still plus a motion prompt**. The still fixes the framing; the motion prompt is the camera move and the action. This skill is the vocabulary: which move, how to set up the still for it, and the exact wording that video models (grok-imagine, Wan, Kling, Hailuo, Seedance) follow well.
 
 ## Rules for any move
+- **Prompt shape and locks:** `/video-motion-prompts` picks the prompt shape (one move, timestamped beats, a cut inside the clip, a short image-to-video prompt, start and end frames); `/video-prompt-anchors` keeps details and positions the same and keeps unwanted things and sounds out.
 - **One move per shot, said plainly.** State the move, its speed, where it starts and where it ends ("a slow push-in from waist-up to a close-up of her face"), then the action. Stacked moves ("orbit while zooming while tilting") come out as mush.
 - **End every motion prompt with:** "One continuous shot, no cuts." For a lead's face, add: "Her face, skin tone and features stay exactly the same throughout."
 - **The still must already show the start of the move**: the starting framing, and room for where the camera goes. A push-in starts wide enough; an orbit needs the background the camera will reveal.
