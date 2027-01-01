@@ -10,6 +10,7 @@ Only the chosen cut changes. If its storyboard shot is used for several cuts (co
 ## Rules
 - **Ask before spending.** A still costs ≈ 7¢ and animation ≈ 14¢ for ~4 s with the default video model. Redoing a performance lip-sync costs about (clip length + 1 s) × 24¢.
 - Always show the new still and get approval before animating.
+- **Writing the prompts:** for the Motion field and the Break-into-shots prompts use `/video-motion-prompts`; to keep the face, outfit or a held product the same, and keep unwanted things out, add `/video-prompt-anchors`.
 - Warn the user before changing a project that's open in RustCut.
 
 ## Steps (MCP)
